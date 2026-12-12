@@ -1,0 +1,12 @@
+--- !tapi-tbd-v3
+archs: [ arm64e ]
+platform: ios
+install-name: '/System/Library/PrivateFrameworks/Preferences.framework/Preferences'
+current-version: 0
+compatibility-version: 0
+flags: [ flat_namespace ]
+objc-constraint: retain_release
+exports:
+  - archs: [ arm64e ]
+    objc-classes: [ PSViewController ]
+...

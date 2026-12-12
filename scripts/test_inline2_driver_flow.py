@@ -69,6 +69,15 @@ def exercise(case='positive'):
         need(all(hashlib.sha256(Path(r['stdout_path']).read_bytes()).hexdigest()==r['stdout_sha256'] and hashlib.sha256(Path(r['stderr_path']).read_bytes()).hexdigest()==r['stderr_sha256'] for r in commands),'receipt hashes match both log streams')
         cc=[c for c in calls if c[:4]==['xcrun','--sdk','iphoneos','clang++']]
         need(all(c[c.index('-isysroot')+1]==str(sdk) for c in cc),'SDK path with spaces preserved as one argv')
+        links=[c for c in cc if '-bundle' in c or '-dynamiclib' in c]
+        need(len(links)==4,'two product links per ABI')
+        need(all('-lSystem' not in c and '-lc++' not in c and '-Wl,-fatal_warnings' in c for c in links),'strict links without duplicate implicit libraries')
+        need(all('dynamic_lookup' not in ' '.join(c) for c in links),'no broad unresolved-symbol fallback')
+        for c in links:
+            if '-bundle' in c:need('-F' in c and c[c.index('-F')+1]==str(m.PREFERENCES_STUB.parent.parent),'bundle uses pinned standalone stub directory')
+            else:need('-F' not in c and 'Preferences' not in c,'display link does not inherit private stub')
+        link_inputs=json.loads((out/'LINK-INPUTS.json').read_text())
+        need(link_inputs['preferences_stub_sha256']==m.PREFERENCES_STUB_SHA256 and link_inputs['declaration_only'] is True and link_inputs['runtime_resolution_verified'] is False,'evidence states stub identity and runtime limit')
         for v in ('default','abi0'):
             mode=json.loads((out/(v+'_ABI-MODE.json')).read_text())
             need(mode['explicit_abi0_requested']==(v=='abi0'),'requested ABI mode '+v)

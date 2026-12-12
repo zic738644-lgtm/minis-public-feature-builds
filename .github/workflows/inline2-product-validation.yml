@@ -22,6 +22,8 @@ jobs:
         run: python3 -B scripts/test_inline2_validation.py
       - name: Mock full production driver flow before real compiler calls
         run: python3 -B scripts/test_inline2_driver_flow.py
+      - name: Enforce private-linker stub input integrity
+        run: python3 -B scripts/test_inline2_link_inputs.py
       - name: Compile/link default and ABI0 variants; enforce PAC metadata gate
         run: python3 -B scripts/build_inline2_validation.py
       - name: Publish bounded evidence artifact

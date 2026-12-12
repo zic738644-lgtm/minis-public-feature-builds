@@ -5,6 +5,8 @@ from pathlib import Path
 import hashlib,json,os,platform,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[1]
 SRC=ROOT/'product-src';MAN=SRC/'SOURCE-MANIFEST.json';GATE=ROOT/'scripts/check_objc_superclass.py'
+PREFERENCES_STUB=ROOT/'link-stubs/Preferences.framework/Preferences.tbd'
+PREFERENCES_STUB_SHA256='bf80b6ddd0ff037ae036dadf100f0a86dcd2c20ba63bc75687dcdb38a78acac6'
 OUT=ROOT/'artifacts/inline2-product-validation'
 PRODUCTS={
  'InsulationInline120Prefs.bundle':{
@@ -49,6 +51,10 @@ def verify_sources():
         p=ROOT/x['path'];b=p.read_bytes()
         need(len(b)==x['bytes'] and sha(b)==x['sha256'],'approved source SHA mismatch '+x['path'])
     m['files_by_path']=by_path
+    need(PREFERENCES_STUB.is_file(),'minimal host Preferences link stub missing')
+    stub=PREFERENCES_STUB.read_bytes()
+    need(len(stub)<4096 and sha(stub)==PREFERENCES_STUB_SHA256 and b"!tapi-tbd-v3" in stub and b"install-name: '/System/Library/PrivateFrameworks/Preferences.framework/Preferences'" in stub and b"current-version: 0" in stub and b"compatibility-version: 0" in stub and b"flat_namespace" in stub and b"objc-classes: [ PSViewController ]" in stub and stub.count(b'objc-classes:')==1 and b'PSListController' not in stub and b'PSSpecifier' not in stub,'Preferences stub scope mismatch')
+    m['preferences_link_stub_sha256']=sha(stub)
     return m
 def verify_report(path,expected):
     r=path if isinstance(path,dict) else json.loads(path.read_text());need(r.get('status')=='STATIC_SUPERCLASS_SCHEMA_MATCH','gate did not accept '+str(path))
@@ -86,10 +92,12 @@ def build_variant(sdk,sdkver,variant,abi_flags,manifest):
         objs=[str(object_map[key]) for key in cfg['objects']]
         image=V/name
         argv=sdkbase+common+['-miphoneos-version-min=16.0','-Wl,-fixup_chains','-Wl,-no_adhoc_codesign','-Wl,-fatal_warnings',cfg['kind']]
-        if cfg.get('private_frameworks'): argv+=['-F',str(sdk/'System/Library/PrivateFrameworks')]
+        if cfg.get('private_frameworks'):
+            need(sha(PREFERENCES_STUB.read_bytes())==manifest['preferences_link_stub_sha256'],'link stub changed')
+            argv+=['-F',str(PREFERENCES_STUB.parent.parent)]
         if cfg.get('install_name'): argv+=['-Wl,-install_name,'+cfg['install_name']]
         for framework in cfg['frameworks']: argv+=['-framework',framework]
-        argv+=objs+['-lobjc','-lSystem','-lc++','-o',str(image)]
+        argv+=objs+['-lobjc','-o',str(image)]
         run(variant+'/'+name+'-link',argv,timeout=300)
         run(variant+'/'+name+'-headers',['xcrun','otool','-hv','-l',str(image)])
         run(variant+'/'+name+'-imports',['xcrun','nm','-u',str(image)])
@@ -108,6 +116,7 @@ def main():
     need(sys.platform=='darwin','requires Apple Xcode runner; no fallback toolchain')
     need(not OUT.exists(),'output exists; do not mix reruns')
     manifest=verify_sources();OUT.mkdir(parents=True);save('PROVENANCE.json',{'scope':'PRODUCT_SOURCE_COMPILE_LINK_AND_SUPERCLASS_SCHEMA_ONLY','git_revision':os.environ.get('GITHUB_SHA'),'xcode_expected':'16.4','sdk_expected':'18.5','target':'arm64e-apple-ios16.0','source_manifest_sha256':file_sha(MAN),'source_count':20,'device_operations':0,'target_execution':0,'product_pass':False})
+    save('LINK-INPUTS.json',{'preferences_stub_sha256':manifest['preferences_link_stub_sha256'],'declaration_only':True,'runtime_resolution_verified':False})
     global COMMANDS
     results={}
     for variant,flags in [('default',[]),('abi0',['-fptrauth-abi-version=0'])]:
