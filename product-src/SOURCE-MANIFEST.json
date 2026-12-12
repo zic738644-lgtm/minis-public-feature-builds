@@ -3,8 +3,8 @@
   "files": [
     {
       "path": "product-src/entry/IREntryIdentity.h",
-      "bytes": 8160,
-      "sha256": "cfc9a8b7bc5d6eab9f86d0911431ea06c12a1b3a29dc17859d2dc5ac04e14d8b"
+      "bytes": 9205,
+      "sha256": "0f7edab15bfcfddf32ebd6bb2790a78b22061d2dae7c7b875ff3a6feedaf1f2e"
     },
     {
       "path": "product-src/entry/IRInline120Controller.h",

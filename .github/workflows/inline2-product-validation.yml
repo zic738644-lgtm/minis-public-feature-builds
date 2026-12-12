@@ -20,6 +20,8 @@ jobs:
           persist-credentials: false
       - name: Run source/metadata contract tests
         run: python3 -B scripts/test_inline2_validation.py
+      - name: Verify narrow vendor page-hash exception with synthetic host bytes
+        run: python3 -B scripts/test_entry_pagehash.py
       - name: Mock full production driver flow before real compiler calls
         run: python3 -B scripts/test_inline2_driver_flow.py
       - name: Enforce private-linker stub input integrity
