@@ -1,0 +1,32 @@
+name: Inline2 product-source ABI validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: inline2-product-source-validation
+  cancel-in-progress: false
+jobs:
+  compile-and-gate:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Checkout exact reviewed source commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run source/metadata contract tests
+        run: python3 -B scripts/test_inline2_validation.py
+      - name: Compile/link default and ABI0 variants; enforce PAC metadata gate
+        run: python3 -B scripts/build_inline2_validation.py
+      - name: Publish bounded evidence artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: inline2-product-source-validation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/inline2-product-validation/
+          if-no-files-found: error
+          retention-days: 7

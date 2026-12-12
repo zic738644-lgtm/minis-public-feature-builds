@@ -1,0 +1,105 @@
+{
+  "r4_plan_sha256": "bc2534217c76bad366a4db84c530bee0b05edb7cccec824ccd447947c05a025f",
+  "files": [
+    {
+      "path": "product-src/entry/IREntryIdentity.h",
+      "bytes": 8160,
+      "sha256": "cfc9a8b7bc5d6eab9f86d0911431ea06c12a1b3a29dc17859d2dc5ac04e14d8b"
+    },
+    {
+      "path": "product-src/entry/IRInline120Controller.h",
+      "bytes": 460,
+      "sha256": "a25311314a0ef0bc8fd2bf414a69d814c0dcd1bb5f8f1b73545a868908ce582b"
+    },
+    {
+      "path": "product-src/entry/IRInline120Controller.mm",
+      "bytes": 17984,
+      "sha256": "2721abbd3c281e9b62c24e5d1149767436576a0b1b32f17c3b9c9ca07723e3eb"
+    },
+    {
+      "path": "product-src/entry/IRVendorIdentity.h",
+      "bytes": 702,
+      "sha256": "fcbe3c6dc6ed58a946f42ffb14938b7820936445aa04c3522369c0457a0662b8"
+    },
+    {
+      "path": "product-src/row-module/IRInlineDisplayRow.h",
+      "bytes": 553,
+      "sha256": "9e796fab0f1a43d93f84f31744cc8016b94029fa269f38c62b0b27e6c1e248a9"
+    },
+    {
+      "path": "product-src/row-module/IRInlineDisplayRow.mm",
+      "bytes": 19025,
+      "sha256": "501e5ed3eee06270531b51186c25dce9ecd498e5d720864f4afa49462a86b776"
+    },
+    {
+      "path": "product-src/display/NativeLPMBridge.S",
+      "bytes": 2839,
+      "sha256": "d96f321a76813c8d46f90a748dd0b668294180fcda499a739c97533d8511dfb0"
+    },
+    {
+      "path": "product-src/display/NativeLPMFrameOnly.h",
+      "bytes": 8627,
+      "sha256": "7b055fc9aa713b52ffb6856956e7d55968ae9525621d916491eb4e4358e5ebf1"
+    },
+    {
+      "path": "product-src/display/IRNativeAuth.hpp",
+      "bytes": 5054,
+      "sha256": "595ee78a28350aec15587b2abc7039e30b7682e31d27136b4e6d558ab818c027"
+    },
+    {
+      "path": "product-src/display/RequestState.h",
+      "bytes": 1666,
+      "sha256": "8864825e24f49e43a164991ce48d78e16200be7e73f6d7178a33dd5c8c70d861"
+    },
+    {
+      "path": "product-src/display/RequestPolicy.h",
+      "bytes": 1403,
+      "sha256": "b0b9e8ecbcb26f8742c695aee6b3488c5531cd68088ae66578067b2581245820"
+    },
+    {
+      "path": "product-src/display/NativeLPMProfile.h",
+      "bytes": 1093,
+      "sha256": "aa4d514a33591e781c09ab0fcdbbf4a8c68473d89b1fa395574b368c9f28c8de"
+    },
+    {
+      "path": "product-src/display/AppRequests.mm",
+      "bytes": 13961,
+      "sha256": "46d89384365011ff3f3f15e9e3ef5fc5113f60e2b83bf97332f58c2f69254d20"
+    },
+    {
+      "path": "product-src/display/InsulationDisplay120.mm",
+      "bytes": 16403,
+      "sha256": "59e40d8f99e25a951e820efb8f4cf92fb82b36c71814814355afc93ff75683d8"
+    },
+    {
+      "path": "product-src/display/NativeLPMPolicy.h",
+      "bytes": 386,
+      "sha256": "d0d796e5b5a5da919116dda70193f170dc29220fa1686e5f9fe1939b23598c83"
+    },
+    {
+      "path": "product-src/display/RequestLifecycle.h",
+      "bytes": 6111,
+      "sha256": "82af204d800dc4a0ab7ec64c7fb7ecfdbb6046795c6c15ac1b8feebc475ba649"
+    },
+    {
+      "path": "product-src/display/IRPatchTransaction.hpp",
+      "bytes": 7401,
+      "sha256": "54994497fd3b21392e2f647ae32446e329f205b9057b7c15c2b370bd954e33a1"
+    },
+    {
+      "path": "product-src/display/Profile.h",
+      "bytes": 1404,
+      "sha256": "0e58ee325340dd4d4ad215bbdc71cc4097534bee89af2fcc074ed99554f9e3e1"
+    },
+    {
+      "path": "product-src/display/AppRequests.h",
+      "bytes": 508,
+      "sha256": "6bfcd0fe15de559ddf9468503c7d02d897e4135a74284cc9d4a2ab8ce34748cb"
+    },
+    {
+      "path": "product-src/display/DisplayPolicy.h",
+      "bytes": 2103,
+      "sha256": "547e45acc4fa582316aa30723ef0b5d0afc08d70e7c5f42b91647ea6b71dda2c"
+    }
+  ]
+}

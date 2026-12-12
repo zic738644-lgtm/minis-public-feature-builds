@@ -1,13 +1,17 @@
-# Minis Public Feature Builds
+# Insulation inline2 source validation
 
-A small home for standalone, independently authored feature experiments intended for public release.
+## Product and status
 
-## Current state
+This repository now contains the exact 20 implementation/header files listed in `product-src/SOURCE-MANIFEST.json`, publicly approved by the owner. They are public, forkable source code. The original baseline DEB, existing preferences implementation, maintainer scripts, device logs, crash reports, SDK binaries, credentials, and toolchain binaries are not included.
 
-This repository is an empty starter. No product code, build workflow, or binary is included yet. A build workflow should be added only after a concrete feature and target platform are selected and tested.
+The `inline2-product-validation` workflow is manual-only. On the pinned Xcode 16.4 macOS runner it builds the two product images twice from the frozen 20-source input: compiler-default pointer ABI and explicit ABI 0. Both outputs must pass a static Objective-C superclass chained-fixup gate. The workflow archives object/IR files, linked bundle/dylib, effective compiler arguments, commands, warnings, raw static reports, and SHA manifests for seven days. Since repository contents and Actions artifacts/logs are public, all included files are intentionally public.
 
-## Public repository notice
+## Safety boundary
 
-Everything committed here—including source, commit history, Actions logs, and build artifacts—may be visible and copied by anyone. Do not commit credentials, signing material, private endpoints, personal data, or files that are not approved for public release. `.gitignore` is a convenience, not a secret-protection mechanism.
+The workflow does not code-sign, run either output, package or install a DEB, contact a phone, toggle injection/trust, attach to a process, or restart a device. Failure preserves the artifact evidence and stops; there is no automatic retry. A successful workflow proves only that this frozen source compiles/links under the recorded Xcode environment and that the specific superclass metadata schema matches. It does **not** prove cryptographic PAC authentication at runtime, ABI compatibility beyond the tested metadata, kernel trust, app loading, settings behavior, or physical 120 Hz.
 
-Eligible GitHub-hosted Actions jobs on public repositories may avoid standard runner-minute charges, but remain subject to GitHub policies and resource limits; this is not unlimited compute.
+The previous `0.1.43.18+original120.inline2` DEB caused a user-reported boot black screen and remains **withdrawn**. This build is diagnostic validation only and cannot replace or rehabilitate that package. The root cause was observed in the `IRDisplayPolicyObserver` superclass pointer during `libobjc` class registration; this workflow checks class metadata but does not assert the failure is repaired on device.
+
+## Exact workflow
+
+Run `.github/workflows/inline2-product-validation.yml` manually against a specifically reviewed commit. Before dispatch, inspect the commit tree and the 20-file manifest. The workflow is not automatic and does not upload source elsewhere beyond this public repository.
