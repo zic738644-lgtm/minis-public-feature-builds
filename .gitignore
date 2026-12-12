@@ -1,0 +1,22 @@
+# Ignore common local artifacts and credential files
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.mobileprovision
+*.provisionprofile
+*.key
+id_rsa
+id_ed25519
+*.log
+*.ips
+*.crash
+*.deb
+*.ipa
+*.dylib
+*.o
+.DS_Store
+__pycache__/
+DerivedData/
+.theos/
