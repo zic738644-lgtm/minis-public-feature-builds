@@ -35,7 +35,7 @@ def run(name,argv,timeout=180,accept=(0,)):
         rc='TIMEOUT';out=e.stdout or b'';err=e.stderr or b''
     stem=name.replace('/','_')
     (OUT/(stem+'.stdout')).write_bytes(out);(OUT/(stem+'.stderr')).write_bytes(err)
-    row={'name':name,'argv':[str(x) for x in argv],'rc':rc,'seconds':round(time.monotonic()-start,3),'stdout_sha256':sha(out),'stderr_sha256':sha(err)}
+    row={'name':name,'argv':[str(x) for x in argv],'rc':rc,'seconds':round(time.monotonic()-start,3),'stdout_sha256':sha(out),'stderr_sha256':sha(err),'stdout_path':str(OUT/(stem+'.stdout')),'stderr_path':str(OUT/(stem+'.stderr'))}
     COMMANDS.append(row);(OUT/'COMMANDS.json').write_text(json.dumps(COMMANDS,indent=2)+'\n')
     need(len(out)<=4*1024*1024 and len(err)<=4*1024*1024,'command output cap '+name)
     need(rc in accept,'command failed '+name+' rc='+str(rc))
@@ -111,13 +111,13 @@ def main():
     global COMMANDS
     results={}
     for variant,flags in [('default',[]),('abi0',['-fptrauth-abi-version=0'])]:
-        run(variant+'/xcode-version',['xcodebuild','-version'])
-        run(variant+'/sdk-version',['xcrun','--sdk','iphoneos','--show-sdk-version'])
-        sdkver=Path((OUT/(variant+'_sdk-version.stdout')).read_text()).strip()
-        xcode=Path((OUT/(variant+'_xcode-version.stdout')).read_text(errors='replace'))
-        need('Xcode 16.4' in xcode and sdkver=='18.5','toolchain differs from verified runner configuration')
-        sdkpath=Path(run(variant+'/sdk-path',['xcrun','--sdk','iphoneos','--show-sdk-path'])['name']+'.stdout')
-        sdk=Path(sdkpath.read_text().strip());need(sdk.is_dir(),'SDK path missing')
+        version_row=run(variant+'/xcode-version',['xcodebuild','-version'])
+        sdk_version_row=run(variant+'/sdk-version',['xcrun','--sdk','iphoneos','--show-sdk-version'])
+        sdkver=Path(sdk_version_row['stdout_path']).read_text().strip()
+        xcode=Path(version_row['stdout_path']).read_text(errors='replace')
+        need(xcode.splitlines()[:1]==['Xcode 16.4'] and sdkver=='18.5','toolchain differs from verified runner configuration')
+        sdk_path_row=run(variant+'/sdk-path',['xcrun','--sdk','iphoneos','--show-sdk-path'])
+        sdk=Path(Path(sdk_path_row['stdout_path']).read_text().strip());need(sdk.is_dir(),'SDK path missing')
         driver=run(variant+'/effective-driver',['xcrun','--sdk','iphoneos','clang++','--target=arm64e-apple-ios16.0','-isysroot',str(sdk),'-O2','-fptrauth-calls','-fptrauth-returns','-fptrauth-intrinsics']+flags+['-###','-x','objective-c++','-c',str(SRC/'display/InsulationDisplay120.mm'),'-o',str(OUT/(variant+'_probe.o'))])
         effective=(OUT/(variant+'_effective-driver.stderr')).read_text(errors='replace')
         explicit_abi0='-fptrauth-abi-version=0' in effective
