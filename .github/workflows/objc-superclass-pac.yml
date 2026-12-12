@@ -1,0 +1,30 @@
+name: Objective-C superclass PAC probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: objc-superclass-pac-probe
+  cancel-in-progress: false
+jobs:
+  compile-and-inspect:
+    runs-on: macos-15
+    timeout-minutes: 12
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Checkout exact dispatched revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build generic fixture and inspect metadata only
+        run: python3 scripts/objc_superclass_probe.py
+      - name: Preserve build and inspection evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: objc-superclass-pac-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/objc-superclass-pac/
+          if-no-files-found: error
+          retention-days: 7
