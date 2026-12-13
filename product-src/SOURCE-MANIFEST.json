@@ -13,8 +13,8 @@
     },
     {
       "path": "product-src/entry/IRInline120Controller.mm",
-      "bytes": 17984,
-      "sha256": "2721abbd3c281e9b62c24e5d1149767436576a0b1b32f17c3b9c9ca07723e3eb"
+      "bytes": 21569,
+      "sha256": "f4ade0158cadd4451d137bf82fe6c10cff866a8c799446d0bcdd17bf96619955"
     },
     {
       "path": "product-src/entry/IRVendorIdentity.h",
@@ -39,7 +39,7 @@
     {
       "path": "product-src/display/NativeLPMFrameOnly.h",
       "bytes": 8627,
-      "sha256": "7b055fc9aa713b52ffb6856956e7d55968ae9525621d916491eb4e4358e5ebf1"
+      "sha256": "c691a25526986b17766c6e43421a296293cd2a4fa43a962c24dcf04536e42252"
     },
     {
       "path": "product-src/display/IRNativeAuth.hpp",

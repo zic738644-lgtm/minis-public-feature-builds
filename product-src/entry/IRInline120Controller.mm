@@ -230,6 +230,53 @@ static Class IRPrepareInlineClasses(NSError **error) {
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     [self installOriginalPage];
+    [self irRefreshRecordingMenu];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self irRefreshRecordingMenu];
+}
+- (BOOL)irRecorderPresent {
+    NSString *base = [[NSBundle bundleForClass:IRInline120Controller.class].bundlePath stringByDeletingLastPathComponent];
+    NSString *path = [base stringByAppendingPathComponent:@"ReplayKitMax.bundle"];
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[path stringByAppendingPathComponent:@"Info.plist"]];
+    if (![info[@"CFBundleIdentifier"] isEqual:@"com.ps.replaykitmax"] || ![info[@"CFBundleShortVersionString"] isEqual:@"1.1.0"]) return NO;
+    NSString *lib = [base stringByDeletingLastPathComponent];
+    return [NSFileManager.defaultManager isReadableFileAtPath:[lib stringByAppendingPathComponent:@"MobileSubstrate/DynamicLibraries/ReplayKitMax.dylib"]] || [NSFileManager.defaultManager isReadableFileAtPath:[[lib stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"usr/lib/TweakInject/ReplayKitMax.dylib"]];
+}
+- (void)irRefreshRecordingMenu {
+    NSArray<NSString *> *keys = @[@"RPEnabled", @"RPHighFPSCapture", @"RPHEVCCapture"];
+    NSArray<NSString *> *labels = @[@"原画录屏", @"最高 120 FPS", @"HEVC 编码"];
+    NSUserDefaults *prefs = [self irRecorderPresent] ? [[NSUserDefaults alloc] initWithSuiteName:@"com.apple.replayd"] : nil;
+    BOOL ready = [prefs synchronize];
+    NSDictionary *values = ready ? [prefs persistentDomainForName:@"com.apple.replayd"] : nil;
+    for (NSString *key in keys) if (values[key] && CFGetTypeID((__bridge CFTypeRef)values[key]) != CFBooleanGetTypeID()) ready = NO;
+    BOOL master = [values[keys[0]] ?: @YES boolValue];
+    NSMutableArray *items = [NSMutableArray array];
+    __weak IRInline120Controller *owner = self;
+    for (NSUInteger i=0; i<keys.count; ++i) {
+        NSString *key = keys[i];
+        BOOL on = values[key] ? [values[key] boolValue] : i==0;
+        UIAction *action = [UIAction actionWithTitle:labels[i] image:nil identifier:nil handler:^(UIAction *sender) {
+            IRInline120Controller *page = owner;
+            if (![page irRecorderPresent] || ![prefs synchronize]) { [page irRefreshRecordingMenu]; return; }
+            NSDictionary *now = [prefs persistentDomainForName:@"com.apple.replayd"];
+            if (![(now ?: @{}) isEqual:(values ?: @{})]) { [page irRefreshRecordingMenu]; return; }
+            [prefs setBool:!on forKey:key];
+            BOOL saved = [prefs synchronize] && [[[prefs persistentDomainForName:@"com.apple.replayd"] objectForKey:key] isEqual:@(!on)];
+            [page irRefreshRecordingMenu];
+            if (!saved) {
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"未能确认录屏设置" message:@"请在 ReplayKit Max 中核对。" preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+                [page presentViewController:alert animated:YES completion:nil];
+            }
+        }];
+        if (!ready || (i && !master)) action.attributes = UIMenuElementAttributesDisabled;
+        action.state = ready && on ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [items addObject:action];
+    }
+    NSString *title = ready ? @"ReplayKit Max 偏好 · 下次录屏，以照片原片为准" : @"未检测到可配置的 ReplayKit Max 1.1.0";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"录屏" menu:[UIMenu menuWithTitle:title children:items]];
 }
 - (void)showError:(NSString *)text {
     if (!self.errorLabel) {

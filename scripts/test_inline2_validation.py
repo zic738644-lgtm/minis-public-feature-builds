@@ -11,6 +11,33 @@ def reject(value,name):
  except (RuntimeError,KeyError,TypeError,ValueError):checks.append(name);return
  raise RuntimeError('accepted negative: '+name)
 manifest=ns['verify_sources']();ok(len(manifest['files'])==20,'exact twenty frozen source inputs')
+# A self-consistent manifest can still contain a mistyped constant. The
+# profile requires a 1940-byte all-zero span; derive its SHA independently.
+def check_padding(source):
+ import re
+ begin='static bool IR5HeaderGap('
+ end='static bool IR5RX('
+ need(source.count(begin)==source.count(end)==1,'unique padding reader')
+ reader=source.split(begin,1)[1].split(end,1)[0]
+ compact=''.join(reader.split())
+ checks_needed=('first_runtime-cmd_end!=1940','CC_SHA256(gap,1940,gap_sha);',
+                'if(memcmp(gap_sha,expected_gap,32))returnfalse;',
+                'for(size_tj=0;j<1940;j++)if(gap[j])returnfalse;')
+ need(all(compact.count(token)==1 for token in checks_needed),'padding checks or size changed')
+ values=re.findall(r'staticconstuint8_texpected_gap\[32\]=\{([^{}]+)\};',compact)
+ need(len(values)==1,'unique padding digest')
+ words=values[0].split(',')
+ need(len(words)==32 and all(re.fullmatch(r'0x[0-9a-fA-F]{2}',word) for word in words),'literal SHA-256 bytes')
+ need(bytes(int(word,16) for word in words)==hashlib.sha256(bytes(1940)).digest(),'invalid zero-padding SHA-256')
+source=(D.parents[1]/'product-src/display/NativeLPMFrameOnly.h').read_text()
+check_padding(source);checks.append('display startup: expected digest matches required zero bytes')
+wrong=source.replace('expected_gap[32]={0x2a,','expected_gap[32]={0x2b,',1)
+need(wrong!=source,'digest negative control not applied')
+try:check_padding(wrong)
+except RuntimeError as e:
+ need(str(e)=='invalid zero-padding SHA-256','wrong rejection reason')
+ checks.append('display startup: single-bit digest error rejected')
+else:raise RuntimeError('accepted corrupted display padding digest')
 def row(name,parent,bind=1,symbol=None,target=None,weak=False,addend=0,div='0xb5ab'):
  f={'auth':1,'key':2,'addrDiv':1,'diversity':div,'pointer_addend':addend,'bind':bind}
  if bind:f['import']={'symbol':symbol or '_OBJC_CLASS_$_'+parent,'weak':weak,'addend':addend}
