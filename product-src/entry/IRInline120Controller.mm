@@ -258,6 +258,7 @@ static Class IRPrepareInlineClasses(NSError **error) {
         NSString *key = keys[i];
         BOOL on = values[key] ? [values[key] boolValue] : i==0;
         UIAction *action = [UIAction actionWithTitle:labels[i] image:nil identifier:nil handler:^(UIAction *sender) {
+            (void)sender;
             IRInline120Controller *page = owner;
             if (![page irRecorderPresent] || ![prefs synchronize]) { [page irRefreshRecordingMenu]; return; }
             NSDictionary *now = [prefs persistentDomainForName:@"com.apple.replayd"];
