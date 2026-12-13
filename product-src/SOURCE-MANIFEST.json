@@ -13,8 +13,8 @@
     },
     {
       "path": "product-src/entry/IRInline120Controller.mm",
-      "bytes": 21595,
-      "sha256": "ae94a111bbb27e97b7a210bc63c867e710bc7366b872dcba5fdac5f510146f0d"
+      "bytes": 21166,
+      "sha256": "d6762f7d1757c11eb1a15b1c8106137e42cd61b4096ba1e29128529e72b4d11c"
     },
     {
       "path": "product-src/entry/IRVendorIdentity.h",

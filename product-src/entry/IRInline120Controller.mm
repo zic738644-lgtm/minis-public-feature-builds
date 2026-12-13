@@ -236,48 +236,56 @@ static Class IRPrepareInlineClasses(NSError **error) {
     [super viewWillAppear:animated];
     [self irRefreshRecordingMenu];
 }
-- (BOOL)irRecorderPresent {
-    NSString *base = [[NSBundle bundleForClass:IRInline120Controller.class].bundlePath stringByDeletingLastPathComponent];
-    NSString *path = [base stringByAppendingPathComponent:@"ReplayKitMax.bundle"];
-    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[path stringByAppendingPathComponent:@"Info.plist"]];
-    if (![info[@"CFBundleIdentifier"] isEqual:@"com.ps.replaykitmax"] || ![info[@"CFBundleShortVersionString"] isEqual:@"1.1.0"]) return NO;
-    NSString *lib = [base stringByDeletingLastPathComponent];
-    return [NSFileManager.defaultManager isReadableFileAtPath:[lib stringByAppendingPathComponent:@"MobileSubstrate/DynamicLibraries/ReplayKitMax.dylib"]] || [NSFileManager.defaultManager isReadableFileAtPath:[[lib stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"usr/lib/TweakInject/ReplayKitMax.dylib"]];
+enum class IRRecording { Invalid, Default, Off, Full };
+static IRRecording IRReadRecording() {
+    if (getuid()!=501 || geteuid()!=501 ||
+        !CFPreferencesSynchronize(CFSTR("replayd"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost))
+        return IRRecording::Invalid;
+    CFPropertyListRef value = CFPreferencesCopyValue(CFSTR("RPFullResCapture"), CFSTR("replayd"),
+        kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!value) return IRRecording::Default;
+    IRRecording state = value == kCFBooleanTrue ? IRRecording::Full :
+        value == kCFBooleanFalse ? IRRecording::Off : IRRecording::Invalid;
+    CFRelease(value);
+    return state;
+}
+static bool IRApplyRecording(IRRecording expected, IRRecording target) {
+    if (expected == IRRecording::Invalid ||
+        (target != IRRecording::Default && target != IRRecording::Full) ||
+        IRReadRecording() != expected) return false;
+    if (expected == target) return true;
+    CFPreferencesSetValue(CFSTR("RPFullResCapture"), target == IRRecording::Full ? kCFBooleanTrue : nullptr,
+        CFSTR("replayd"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    return IRReadRecording() == target;
 }
 - (void)irRefreshRecordingMenu {
-    NSArray<NSString *> *keys = @[@"RPEnabled", @"RPHighFPSCapture", @"RPHEVCCapture"];
-    NSArray<NSString *> *labels = @[@"原画录屏", @"最高 120 FPS", @"HEVC 编码"];
-    NSUserDefaults *prefs = [self irRecorderPresent] ? [[NSUserDefaults alloc] initWithSuiteName:@"com.apple.replayd"] : nil;
-    BOOL ready = [prefs synchronize];
-    NSDictionary *values = ready ? [prefs persistentDomainForName:@"com.apple.replayd"] : nil;
-    for (NSString *key in keys) if (values[key] && CFGetTypeID((__bridge CFTypeRef)values[key]) != CFBooleanGetTypeID()) ready = NO;
-    BOOL master = [values[keys[0]] ?: @YES boolValue];
-    NSMutableArray *items = [NSMutableArray array];
+    IRRecording current = IRReadRecording();
     __weak IRInline120Controller *owner = self;
-    for (NSUInteger i=0; i<keys.count; ++i) {
-        NSString *key = keys[i];
-        BOOL on = values[key] ? [values[key] boolValue] : i==0;
-        UIAction *action = [UIAction actionWithTitle:labels[i] image:nil identifier:nil handler:^(UIAction *sender) {
-            (void)sender;
-            IRInline120Controller *page = owner;
-            if (![page irRecorderPresent] || ![prefs synchronize]) { [page irRefreshRecordingMenu]; return; }
-            NSDictionary *now = [prefs persistentDomainForName:@"com.apple.replayd"];
-            if (![(now ?: @{}) isEqual:(values ?: @{})]) { [page irRefreshRecordingMenu]; return; }
-            [prefs setBool:!on forKey:key];
-            BOOL saved = [prefs synchronize] && [[[prefs persistentDomainForName:@"com.apple.replayd"] objectForKey:key] isEqual:@(!on)];
-            [page irRefreshRecordingMenu];
-            if (!saved) {
-                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"未能确认录屏设置" message:@"请在 ReplayKit Max 中核对。" preferredStyle:UIAlertControllerStyleAlert];
-                [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-                [page presentViewController:alert animated:YES completion:nil];
-            }
-        }];
-        if (!ready || (i && !master)) action.attributes = UIMenuElementAttributesDisabled;
-        action.state = ready && on ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [items addObject:action];
+    NSMutableArray<UIAction *> *items = [NSMutableArray array];
+    for (int i = 0; i < 2; ++i) {
+        IRRecording target = i ? IRRecording::Default : IRRecording::Full;
+        UIAction *item = [UIAction actionWithTitle:i ? @"系统默认" : @"原画录屏"
+            image:nil identifier:nil handler:^(UIAction *sender) {
+                (void)sender;
+                IRInline120Controller *page = owner;
+                if (!page || !page.viewIfLoaded.window) return;
+                bool saved = IRApplyRecording(current, target);
+                [page irRefreshRecordingMenu];
+                if (!saved && !page.presentedViewController) {
+                    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"无法确认录屏设置"
+                        message:@"设置已变化或无法同步，请重新打开菜单核对。" preferredStyle:UIAlertControllerStyleAlert];
+                    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+                    [page presentViewController:alert animated:YES completion:nil];
+                }
+            }];
+        item.state = current == target ? UIMenuElementStateOn : UIMenuElementStateOff;
+        if (current == IRRecording::Invalid) item.attributes = UIMenuElementAttributesDisabled;
+        [items addObject:item];
     }
-    NSString *title = ready ? @"ReplayKit Max 偏好 · 下次录屏，以照片原片为准" : @"未检测到可配置的 ReplayKit Max 1.1.0";
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"录屏" menu:[UIMenu menuWithTitle:title children:items]];
+    NSString *title = current == IRRecording::Invalid ? @"无法读取系统录屏设置" :
+        current == IRRecording::Off ? @"原画已关闭" : @"控制中心录屏 · 下次录制使用";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"录屏"
+        menu:[UIMenu menuWithTitle:title children:items]];
 }
 - (void)showError:(NSString *)text {
     if (!self.errorLabel) {
