@@ -38,7 +38,8 @@ jobs:
           git submodule update --init --recursive -- deps/ish
           test "$(git -C deps/ish rev-parse HEAD)" = 8a61cd5d3a6e226d6a56cfd556123b8658225f69
           cp src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
-          brew install ninja llvm libarchive pkgconf meson
+          brew install ninja llvm libarchive pkgconf meson go
+          export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
           go version
           if ! xcrun --sdk iphoneos metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
           xcrun --sdk iphoneos metal --version
