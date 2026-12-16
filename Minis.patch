@@ -598,6 +598,179 @@ index 12e2efb..60e1075 100644
              }
          )
      }
+diff --git a/src/ios/Views/Chat/AIChatView/Floating/FloatingWindowChrome.swift b/src/ios/Views/Chat/AIChatView/Floating/FloatingWindowChrome.swift
+index b84e8f7..48ea819 100644
+--- a/src/ios/Views/Chat/AIChatView/Floating/FloatingWindowChrome.swift
++++ b/src/ios/Views/Chat/AIChatView/Floating/FloatingWindowChrome.swift
+@@ -63,11 +63,15 @@ private struct FloatingFoldReader: View {
+     }
+ 
+     private func folds(_ proxy: GeometryProxy) -> [CGRect] {
++        #if !MINIS_LEGACY_SDK
+         guard #available(iOS 27.1, *) else { return [] }
+         let width = proxy.size.width
+         return proxy.reservedRegions(kind: .division).filter(\.isActive).map(\.frame).map { f in
+             direction == .rightToLeft ? CGRect(x: width - f.maxX, y: f.minY, width: f.width, height: f.height) : f
+         }
++        #else
++        return []
++        #endif
+     }
+ 
+     private func report(_ proxy: GeometryProxy) {
+diff --git a/src/ios/Views/Chat/AIChatView/Toolbar/ChatToolbarHost.swift b/src/ios/Views/Chat/AIChatView/Toolbar/ChatToolbarHost.swift
+index 3ad2153..decc48c 100644
+--- a/src/ios/Views/Chat/AIChatView/Toolbar/ChatToolbarHost.swift
++++ b/src/ios/Views/Chat/AIChatView/Toolbar/ChatToolbarHost.swift
+@@ -1054,7 +1054,9 @@ struct ChatNavMenuBarItemInstaller: UIViewRepresentable {
+             // iPhone Duo's outer screen with the toolbar in its side strip);
+             // and the page's main menu stays in the bar before anything else.
+             item.title = AppLocalized("More options")
++            #if !MINIS_LEGACY_SDK
+             if #available(iOS 27.0, *) { item.visibilityPriority = .high }
++            #endif
+             item.menu = ChatTrailingMenuButton.buildMenu(key: menu.key, coordinator: inner)
+             inner.lastKey = menu.key
+ 
+@@ -1077,11 +1079,13 @@ struct ChatNavMenuBarItemInstaller: UIViewRepresentable {
+             }
+             // When the column runs out of room, Share goes to the system
+             // overflow first, then Search; "..." stays in the bar above both.
++            #if !MINIS_LEGACY_SDK
+             if #available(iOS 27.0, *) {
+                 searchItem.visibilityPriority = .high
+                 shareItem.visibilityPriority = .standard
+                 item.visibilityPriority = UIBarButtonItemVisibilityPriority(higherThan: .high)
+             }
++            #endif
+         }
+ 
+         /// [UI-261025-01] The items this installer owns, outermost first: on a
+@@ -1096,9 +1100,11 @@ struct ChatNavMenuBarItemInstaller: UIViewRepresentable {
+         /// rebuilds the menu (with or without the two actions) and the bar.
+         func refreshVerticalBar(from view: UIView) {
+             var vertical = false
++            #if !MINIS_LEGACY_SDK
+             if #available(iOS 27.1, *) {
+                 vertical = view.traitCollection.verticalBarEdge != .unspecified
+             }
++            #endif
+             guard vertical != usesVerticalBar else { return }
+             usesVerticalBar = vertical
+             installGate.reset()
+@@ -1320,12 +1326,14 @@ struct ChatNavMenuBarItemInstaller: UIViewRepresentable {
+         view.onWindowChange = { [weak coordinator] anchor in coordinator?.attach(from: anchor) }
+         // [UI-261025-01] Folding / unfolding iPhone Duo, rotating: the
+         // vertical bar comes and goes, and with it Search / Share as buttons.
++        #if !MINIS_LEGACY_SDK
+         if #available(iOS 27.1, *) {
+             view.registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
+                 [weak coordinator] (anchor: AnchorView, _: UITraitCollection) in
+                 coordinator?.refreshVerticalBar(from: anchor)
+             }
+         }
++        #endif
+         return view
+     }
+ 
+diff --git a/src/ios/Views/ContentView/Support/FoldAvoidance.swift b/src/ios/Views/ContentView/Support/FoldAvoidance.swift
+index da7531a..32cd9d4 100644
+--- a/src/ios/Views/ContentView/Support/FoldAvoidance.swift
++++ b/src/ios/Views/ContentView/Support/FoldAvoidance.swift
+@@ -49,10 +49,14 @@ struct FoldAvoidance: ViewModifier {
+     }
+ 
+     private static func shift(in proxy: GeometryProxy, maxShift: CGFloat) -> CGSize {
++        #if !MINIS_LEGACY_SDK
+         guard #available(iOS 27.1, *) else { return .zero }
+         let own = CGRect(origin: .zero, size: proxy.size)
+         let folds = proxy.reservedRegions(kind: .division).filter(\.isActive).map(\.frame)
+         return clearance(of: own, from: folds, maxShift: maxShift)
++        #else
++        return .zero
++        #endif
+     }
+ 
+     // BEGIN clearance
+diff --git a/src/ios/Views/ContentView/Support/ToolbarVisibilityPriority.swift b/src/ios/Views/ContentView/Support/ToolbarVisibilityPriority.swift
+index 2042f9f..2365fee 100644
+--- a/src/ios/Views/ContentView/Support/ToolbarVisibilityPriority.swift
++++ b/src/ios/Views/ContentView/Support/ToolbarVisibilityPriority.swift
+@@ -17,6 +17,7 @@ enum MinisToolbarPriority {
+     /// Above every other item: the last to leave the bar.
+     case highest
+ 
++    #if !MINIS_LEGACY_SDK
+     @available(iOS 27.0, *)
+     fileprivate var system: ToolbarItemVisibilityPriority {
+         switch self {
+@@ -26,16 +27,21 @@ enum MinisToolbarPriority {
+         case .highest: ToolbarItemVisibilityPriority(higherThan: .high)
+         }
+     }
++    #endif
+ }
+ 
+ extension ToolbarContent {
+     /// See `MinisToolbarPriority`.
+     @ToolbarContentBuilder
+     func minisVisibilityPriority(_ priority: MinisToolbarPriority) -> some ToolbarContent {
++        #if !MINIS_LEGACY_SDK
+         if #available(iOS 27.0, *) {
+             self.visibilityPriority(priority.system)
+         } else {
+             self
+         }
++        #else
++        self
++        #endif
+     }
+ }
+diff --git a/src/ios/Views/ContentView/Support/VerticalBarProbe.swift b/src/ios/Views/ContentView/Support/VerticalBarProbe.swift
+index 867cc96..927bacf 100644
+--- a/src/ios/Views/ContentView/Support/VerticalBarProbe.swift
++++ b/src/ios/Views/ContentView/Support/VerticalBarProbe.swift
+@@ -31,12 +31,14 @@ struct VerticalBarProbe: UIViewRepresentable {
+             super.init(frame: frame)
+             isUserInteractionEnabled = false
+             isHidden = true
++            #if !MINIS_LEGACY_SDK
+             if #available(iOS 27.1, *) {
+                 registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
+                     (probe: ProbeView, _: UITraitCollection) in
+                     probe.report()
+                 }
+             }
++            #endif
+         }
+ 
+         @available(*, unavailable)
+@@ -49,9 +51,11 @@ struct VerticalBarProbe: UIViewRepresentable {
+ 
+         func report() {
+             var vertical = false
++            #if !MINIS_LEGACY_SDK
+             if #available(iOS 27.1, *) {
+                 vertical = traitCollection.verticalBarEdge != .unspecified
+             }
++            #endif
+             guard vertical != last else { return }
+             last = vertical
+             let onChange = onChange
+@@ -65,9 +69,13 @@ struct VerticalBarProbe: UIViewRepresentable {
+     /// turn later). False before iOS 27.1 and when no scene is connected yet.
+     @MainActor
+     static func sceneUsesVerticalBar() -> Bool {
++        #if !MINIS_LEGACY_SDK
+         guard #available(iOS 27.1, *), let scene = SceneMetrics.activeWindowScene() else { return false }
+         let traits = scene.keyWindow?.traitCollection ?? scene.traitCollection
+         return traits.verticalBarEdge != .unspecified
++        #else
++        return false
++        #endif
+     }
+ 
+     func makeUIView(context: Context) -> ProbeView {
 diff --git a/src/ios/Views/Providers/AddProviderView.swift b/src/ios/Views/Providers/AddProviderView.swift
 index 7e6074e..93d5915 100644
 --- a/src/ios/Views/Providers/AddProviderView.swift

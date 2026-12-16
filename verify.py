@@ -5,7 +5,7 @@ def require(ok, why):
     if not ok: raise RuntimeError(why)
 root=Path('upstream')
 changes=subprocess.check_output(['git','diff','--cached','--name-only'],cwd=root,text=True).splitlines()
-require(len(changes)==20 and sum(p.endswith('.swift') for p in changes)==12, 'unexpected scope')
+require(len(changes)==25 and sum(p.endswith('.swift') for p in changes)==17, 'unexpected scope')
 require(all(p=='deps/build_ish.sh' or (p.startswith('src/ios/') and p.endswith('.swift')) or p.startswith('src/ios/default_mount/usr/local/bin/minis-') for p in changes), 'unexpected path')
 subprocess.run(['git','diff','--cached','--check'],check=True,cwd=root)
 store=(root/'src/ios/Providers/ProviderConfigStore.swift').read_text()
