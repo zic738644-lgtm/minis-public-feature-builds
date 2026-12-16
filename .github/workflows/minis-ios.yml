@@ -1,69 +1,90 @@
-name: Minis iOS validation
+name: Minis iOS public development build
+
 on:
   push:
     branches: [minis-r73-xcode]
+
 permissions:
   contents: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  GOTOOLCHAIN: go1.25.5
+  GOEXPERIMENT: nojsonv2
+  MINIS_JIT_EMIT: 'true'
+
 jobs:
   apple:
     if: github.repository == 'zic738644-lgtm/minis-public-feature-builds'
-    runs-on: macos-26
-    timeout-minutes: 85
+    runs-on: macos-15
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Fetch pinned public sources and apply patch
+
+      - name: Fetch pinned public source and apply tool-only patch
         run: |
-          set -eu
+          set -euo pipefail
           git clone -q --depth 1 --branch ios-v1.17-beta-build16 https://github.com/OpenMinis/OpenMinis.git upstream
           test "$(git -C upstream rev-parse HEAD)" = 91901db77349579890c2449d607a19e93caf5274
           git -C upstream apply --check "$PWD/Minis.patch"
           git -C upstream apply --index "$PWD/Minis.patch"
           python3 verify.py
-      - name: Type-check iOS Security adapter and run synthetic policy tests
+          python3 feature_tests.py
+
+      - name: Run public scope, script, and Swift checks
         run: |
-          set -eu
+          set -euo pipefail
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios16.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -typecheck SecurityAdapter.swift
-          swiftc -swift-version 5 Policy.swift upstream/src/ios/Shared/Platform/LocalOnlyProviders.swift main.swift -o test-policy
-          ./test-policy
+          bash -n upstream/deps/build_ish.sh
+          for script in minis-device minis-engineer minis-engineering-mcp minis-features minis-migration minis-project; do
+            python3 -m py_compile "upstream/src/ios/default_mount/usr/local/bin/$script"
+          done
+          swiftc -swift-version 5 main.swift -o "$RUNNER_TEMP/public-scope-smoke"
+          "$RUNNER_TEMP/public-scope-smoke"
+
       - name: Build public native dependencies
         working-directory: upstream
-        env:
-          MINIS_JIT_EMIT: 'true'
-          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          set -eu
+          set -euo pipefail
+          df -h
           git submodule update --init --recursive -- deps/ish
           test "$(git -C deps/ish rev-parse HEAD)" = 8a61cd5d3a6e226d6a56cfd556123b8658225f69
           cp src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
           brew install ninja llvm lld libarchive pkgconf meson go
           export PATH="$(brew --prefix lld)/bin:$PATH"
-          ld.lld --version
           export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-          export GOTOOLCHAIN=go1.25.5
-          export GOEXPERIMENT=nojsonv2
+          ld.lld --version
           go version
           test "$(go env GOVERSION)" = 'go1.25.5'
-          if ! xcrun --sdk iphoneos metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
+          if ! xcrun --sdk iphoneos metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
           xcrun --sdk iphoneos metal --version
           for item in build_ish prepare_alpine_rootfs build_lame build_ffmpeg build_rclone_ios; do
             echo "::group::$item"
             bash "deps/$item.sh"
             echo '::endgroup::'
           done
-      - name: Build unsigned iOS application
+
+      - name: Build unsigned iOS development app
         working-directory: upstream
         run: |
           set -euo pipefail
           flags=()
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
-          if [[ $(printf '%s\n' 27.1 "$sdk" | sort -V | head -1) != 27.1 ]]; then
+          if ! python3 -c 'import sys; v=tuple(int(x) for x in sys.argv[1].split(".")); sys.exit(0 if v >= (27, 1) else 1)' "$sdk"; then
             flags+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) MINIS_LEGACY_SDK')
           fi
-          xcodebuild -project src/ios/Minis.xcodeproj -scheme Minis -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO "${flags[@]}" build
+          xcodebuild -project src/ios/Minis.xcodeproj \
+            -scheme Minis \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            "${flags[@]}" build
           app="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Minis.app"
           test -s "$app/Minis"
           xcrun dwarfdump --uuid "$app/Minis"
@@ -72,6 +93,7 @@ jobs:
           cd "$RUNNER_TEMP/export"
           ditto -c -k --keepParent Payload "$RUNNER_TEMP/Minis-unsigned.zip"
           shasum -a 256 "$RUNNER_TEMP/Minis-unsigned.zip"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: minis-unsigned-development

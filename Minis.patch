@@ -20,56 +20,6 @@ index a917dfd..6e3d639 100755
      fi
  
      # Build libraries
-diff --git a/src/ios/Agent/Backup/BackupImporter+Categories.swift b/src/ios/Agent/Backup/BackupImporter+Categories.swift
-index 424eb21..ec0e5fa 100644
---- a/src/ios/Agent/Backup/BackupImporter+Categories.swift
-+++ b/src/ios/Agent/Backup/BackupImporter+Categories.swift
-@@ -825,6 +825,9 @@ extension BackupImporter {
-         let creds = await MainActor.run(body: { BackupSecretsImporter.restore(from: root) })
-         if let creds {
-             report.credentialsRestored = creds.providersRestored
-+            if creds.apiKeyFailures > 0 || creds.apiKeyUnconfirmed > 0 {
-+                report.warnings.append("API Key 恢复失败 \(creds.apiKeyFailures) 项，写入未确认 \(creds.apiKeyUnconfirmed) 项。这些提供商的后续凭据已跳过，请逐项核对。")
-+            }
-             report.credentialsKept = creds.providersSkippedExisting
-                 + creds.envVarsSkippedExisting + creds.mcpOAuthSkippedExisting
-         }
-diff --git a/src/ios/Agent/Backup/BackupSecretsImporter.swift b/src/ios/Agent/Backup/BackupSecretsImporter.swift
-index f36f0e0..ecbdf68 100644
---- a/src/ios/Agent/Backup/BackupSecretsImporter.swift
-+++ b/src/ios/Agent/Backup/BackupSecretsImporter.swift
-@@ -21,6 +21,8 @@ private let logger = AppLogger(category: "Backup")
- enum BackupSecretsImporter {
- 
-     struct Result {
-+        var apiKeyFailures = 0
-+        var apiKeyUnconfirmed = 0
-         var providersRestored = 0
-         var providersSkippedExisting = 0
-         var envVarsRestored = 0
-@@ -137,7 +139,21 @@ enum BackupSecretsImporter {
-                 oauthGcpProject: p.oauthGcpProject.flatMap(decode))
-             let plan = BackupCredentialPolicy.plan(local: local, backup: incoming)
- 
--            if let v = plan.apiKey { ProviderKeychainHelper.saveAPIKey(v, instanceId: id) }
-+            if let v = plan.apiKey {
-+                guard !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-+                    result.apiKeyFailures += 1
-+                    continue
-+                }
-+                switch ProviderKeychainHelper.saveAPIKey(v, instanceId: id) {
-+                case .verified: break
-+                case .uncertain:
-+                    result.apiKeyUnconfirmed += 1
-+                    continue
-+                case .failed, .emptyInput:
-+                    result.apiKeyFailures += 1
-+                    continue
-+                }
-+            }
-             if let v = plan.manualOAuthToken {
-                 ProviderKeychainHelper.saveOAuthString(v, instanceId: id, account: "manual-oauth-token")
-             }
 diff --git a/src/ios/Agent/Chat/AIChatViewModel+ToolDefinitions.swift b/src/ios/Agent/Chat/AIChatViewModel+ToolDefinitions.swift
 index 9cd560e..db0bcf1 100644
 --- a/src/ios/Agent/Chat/AIChatViewModel+ToolDefinitions.swift
@@ -83,521 +33,6 @@ index 9cd560e..db0bcf1 100644
                  parameters: [
                      "tool_title": AgentToolParam(type: .string, description: "A concise 5-10 word summary of what this tool call does, shown to the user (e.g. 'Install Python data analysis packages', 'List files in home directory'). Use the same language as the user."),
                      "command": AgentToolParam(type: .string, description: "The shell command to execute. Supports multi-line commands directly — no special escaping needed. Keep under 1000 chars; for longer scripts, write to a file with file_write first, then run it."),
-diff --git a/src/ios/Agent/Sync/CloudSyncEngine.swift b/src/ios/Agent/Sync/CloudSyncEngine.swift
-index e592e10..994bb8c 100644
---- a/src/ios/Agent/Sync/CloudSyncEngine.swift
-+++ b/src/ios/Agent/Sync/CloudSyncEngine.swift
-@@ -1942,13 +1942,10 @@ final class CloudSyncEngine: ObservableObject {
-             }
- 
-             if shouldWrite {
--                ProviderKeychainHelper.saveAPIKey(key, instanceId: instanceId)
--                // saveAPIKey stamps local savedAt to Date() via UserDefaults. But since
--                // this write was a sync-in, the correct stamp is the REMOTE timestamp
--                // (so subsequent merges on this device compare against the winning value
--                // and we don't ping-pong).
--                if let remoteTs = remoteUpdatedAt {
--                    ProviderKeychainHelper.stampAPIKeySavedAt(remoteTs, instanceId: instanceId)
-+                let saved = ProviderKeychainHelper.saveAPIKey(key, instanceId: instanceId, savedAt: remoteUpdatedAt)
-+                guard saved == .verified else {
-+                    logger.warning("[iCloud] API key import not verified. Remote timestamp not applied.")
-+                    continue
-                 }
-                 logger.info("[iCloud] Imported API key for instance \(instanceId.prefix(8)) — \(reason)")
-             } else {
-diff --git a/src/ios/Debug/DebugRPCProviderChat.swift b/src/ios/Debug/DebugRPCProviderChat.swift
-index 76fea6b..fad003b 100644
---- a/src/ios/Debug/DebugRPCProviderChat.swift
-+++ b/src/ios/Debug/DebugRPCProviderChat.swift
-@@ -117,7 +117,8 @@ enum DebugRPCProvider {
-         // absent, and an empty Keychain entry is how the AddProviderView keyless
-         // flow avoids phantom credentials too.
-         if credentialType == .apiKey, let key = apiKey, !key.isEmpty {
--            ProviderKeychainHelper.saveAPIKey(key, instanceId: instance.id)
-+            let saved = ProviderKeychainHelper.saveAPIKey(key, instanceId: instance.id)
-+            guard saved == .verified else { throw DebugRPCErr(-32603, saved.operationMessage) }
-         }
-         if let token = oauthToken, !token.isEmpty {
-             ProviderKeychainHelper.saveOAuthString(token, instanceId: instance.id, account: "manual-oauth-token")
-@@ -161,14 +162,15 @@ enum DebugRPCProvider {
-                 instance.imageEndpointResolved = nil
-             }
-         }
--        store.updateInstance(instance)
-         if let key = params["apiKey"] as? String {
-             if key.isEmpty {
-                 ProviderKeychainHelper.deleteAPIKey(instanceId: instance.id)
-             } else {
--                ProviderKeychainHelper.saveAPIKey(key, instanceId: instance.id)
-+                let saved = ProviderKeychainHelper.saveAPIKey(key, instanceId: instance.id)
-+                guard saved == .verified else { throw DebugRPCErr(-32603, saved.operationMessage) }
-             }
-         }
-+        store.updateInstance(instance)
-         if let token = params["oauthToken"] as? String {
-             if token.isEmpty {
-                 ProviderKeychainHelper.deleteOAuthString(instanceId: instance.id, account: "manual-oauth-token")
-diff --git a/src/ios/Providers/OpenRouter/OAuth/OpenRouterOAuthManager.swift b/src/ios/Providers/OpenRouter/OAuth/OpenRouterOAuthManager.swift
-index 74394e0..5a1b5f7 100644
---- a/src/ios/Providers/OpenRouter/OAuth/OpenRouterOAuthManager.swift
-+++ b/src/ios/Providers/OpenRouter/OAuth/OpenRouterOAuthManager.swift
-@@ -91,7 +91,10 @@ final class OpenRouterOAuthManager: NSObject, ObservableObject {
-         #endif
- 
-         // 6. Store as permanent API key (not OAuth token — it's a permanent key)
--        ProviderKeychainHelper.saveAPIKey(apiKey, instanceId: instanceId)
-+        let saved = ProviderKeychainHelper.saveAPIKey(apiKey, instanceId: instanceId)
-+        guard saved == .verified else {
-+            throw LLMError.providerError(message: saved.operationMessage)
-+        }
-         logger.info("=== OpenRouter OAuth login complete (instance: \(instanceId)) ===")
-     }
- 
-diff --git a/src/ios/Providers/ProviderConfigStore.swift b/src/ios/Providers/ProviderConfigStore.swift
-index f5d0196..b3e9adb 100644
---- a/src/ios/Providers/ProviderConfigStore.swift
-+++ b/src/ios/Providers/ProviderConfigStore.swift
-@@ -101,7 +101,7 @@ struct ProviderConfig: Codable, Equatable {
-          sessionInferenceConfigs: [String: SessionInferenceConfig] = [:],
-          deletedInstances: [ProviderConfigTombstone] = [],
-          deletedModelEntries: [ProviderConfigTombstone] = [],
--         deletedModelGroups: [ProviderConfigTombstone] = [],
-+         deletedModelGroups: [ProviderConfigTombstone] = []
-         ) {
-         self.instances = instances
-         self.modelEntries = modelEntries
-@@ -1424,6 +1424,12 @@ final class ProviderConfigStore: ObservableObject {
-     /// - Also supports plain-text API key for backward compatibility
-     @discardableResult
-     func importInstanceJSON(_ json: String) -> String? {
-+        importInstanceJSON(json, onAPIKeyFailure: { _ in })
-+    }
-+
-+    // Keep the original entry point for clients that only need a success label.
-+    func importInstanceJSON(_ json: String,
-+                            onAPIKeyFailure: (ProviderCredentialSaveResult) -> Void) -> String? {
-         guard let data = json.data(using: .utf8),
-               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let providerTypeRaw = dict["providerType"] as? String,
-@@ -1466,14 +1472,23 @@ final class ProviderConfigStore: ObservableObject {
-         // addInstance() can detect hasManualToken and skip built-in model population.
- 
-         // Decode API key (base64 or plain text for backward compat)
--        if let keyValue = dict["apiKey"] as? String, !keyValue.isEmpty {
-+        if let supplied = dict["apiKey"] {
-+            guard let keyValue = supplied as? String else { return nil }
-             let apiKey: String
-             if let decoded = Data(base64Encoded: keyValue), let str = String(data: decoded, encoding: .utf8) {
-                 apiKey = str
-             } else {
-                 apiKey = keyValue // plain text fallback
-             }
--            ProviderKeychainHelper.saveAPIKey(apiKey, instanceId: instance.id)
-+            guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-+                onAPIKeyFailure(.emptyInput)
-+                return nil
-+            }
-+            let result = ProviderKeychainHelper.saveAPIKey(apiKey, instanceId: instance.id)
-+            guard result == .verified else {
-+                onAPIKeyFailure(result)
-+                return nil
-+            }
-         }
- 
-         // Decode manual OAuth token (base64 or plain text for backward compat)
-@@ -3601,6 +3616,141 @@ enum ModelRefreshError: LocalizedError {
- 
- // MARK: - Keychain Helper
- 
-+// BEGIN CREDENTIAL SAVE POLICY (same bytes as standalone injectable source)
-+import Foundation
-+
-+// SOURCE_ONLY_NOT_IN_IPA. Swift 5-oriented syntax; compilation NOT verified.
-+// No Security dependency in this injectable policy.
-+// Status values are the public Security OSStatus constants, not private APIs.
-+enum ProviderCredentialSaveResult: Equatable {
-+    case verified
-+    case failed(stage: String, status: Int32)
-+    case uncertain(stage: String, status: Int32?)
-+    case emptyInput
-+
-+    var userMessage: String {
-+        switch self {
-+        case .verified: return "API key saved and verified on this device."
-+        case let .failed(stage, status):
-+            return "API key was not saved (\(stage), OSStatus \(status)). Your draft is kept."
-+        case let .uncertain(stage, status):
-+            let code = status.map { ", OSStatus \($0)" } ?? ""
-+            return "Save is unverified (\(stage)\(code)). The new key may already be written. No save metadata was committed. Keep your draft and retry."
-+        case .emptyInput:
-+            return "An empty draft does not delete the saved API key."
-+        }
-+    }
-+}
-+
-+protocol ProviderCredentialSecurityAdapter {
-+    func update(_ value: Data, synchronizable: Bool) -> Int32
-+    func add(_ value: Data, synchronizable: Bool) -> Int32
-+    func read(synchronizable: Bool) -> (status: Int32, value: Data?)
-+    func remove(synchronizable: Bool) -> Int32
-+}
-+
-+enum ProviderCredentialWriter {
-+    static let success: Int32 = 0
-+    static let notFound: Int32 = -25300
-+    static let duplicate: Int32 = -25299
-+
-+    // No metadata side effects here. Caller commits metadata ONLY for .verified.
-+    // Not a transaction across Keychain and UserDefaults. Concurrent external
-+    // writers can invalidate any readback; caller serializes its own saves only.
-+    static func save<A: ProviderCredentialSecurityAdapter>(
-+        _ value: Data, synchronizable: Bool, using adapter: A
-+    ) -> ProviderCredentialSaveResult {
-+        guard !value.isEmpty else { return .emptyInput }
-+        var status = adapter.update(value, synchronizable: synchronizable)
-+        if status == notFound {
-+            status = adapter.add(value, synchronizable: synchronizable)
-+            if status == duplicate {
-+                // One bounded race recovery, never a delete-and-reinsert loop.
-+                status = adapter.update(value, synchronizable: synchronizable)
-+            }
-+        }
-+        guard status == success else {
-+            return .failed(stage: "write", status: status)
-+        }
-+        let firstRead = adapter.read(synchronizable: synchronizable)
-+        guard firstRead.status == success else {
-+            return .uncertain(stage: "readback", status: firstRead.status)
-+        }
-+        guard firstRead.value == value else {
-+            return .uncertain(stage: "readback mismatch", status: nil)
-+        }
-+        // Opposite-domain cleanup only AFTER verified new-domain data. In
-+        // local-only mode a leftover sync item would win the legacy sync-first
-+        // reader. Cleanup error must therefore NOT be presented as success.
-+        let cleanup = adapter.remove(synchronizable: !synchronizable)
-+        guard cleanup == success || cleanup == notFound else {
-+            return .uncertain(stage: "opposite-domain cleanup", status: cleanup)
-+        }
-+        // Recheck the target after cleanup; no false success if it changed.
-+        let finalRead = adapter.read(synchronizable: synchronizable)
-+        guard finalRead.status == success else {
-+            return .uncertain(stage: "final readback", status: finalRead.status)
-+        }
-+        guard finalRead.value == value else {
-+            return .uncertain(stage: "final readback mismatch", status: nil)
-+        }
-+        return .verified
-+    }
-+}
-+
-+// SOURCE_ONLY_NOT_IN_IPA. Embedded in the existing Security-importing source.
-+private struct ProviderCredentialKeychainAdapter: ProviderCredentialSecurityAdapter {
-+    let service: String
-+    let account: String
-+
-+    private func query(_ sync: Bool) -> [String: Any] {
-+        [kSecClass as String: kSecClassGenericPassword,
-+         kSecAttrService as String: service,
-+         kSecAttrAccount as String: account,
-+         kSecAttrSynchronizable as String: sync]
-+    }
-+    func update(_ value: Data, synchronizable: Bool) -> Int32 {
-+        let attributes: [String: Any] = [
-+            kSecValueData as String: value,
-+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
-+        return SecItemUpdate(query(synchronizable) as CFDictionary,
-+                             attributes as CFDictionary)
-+    }
-+    func add(_ value: Data, synchronizable: Bool) -> Int32 {
-+        var attributes = query(synchronizable)
-+        attributes[kSecValueData as String] = value
-+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-+        return SecItemAdd(attributes as CFDictionary, nil)
-+    }
-+    func read(synchronizable: Bool) -> (status: Int32, value: Data?) {
-+        var attributes = query(synchronizable)
-+        attributes[kSecReturnData as String] = true
-+        attributes[kSecMatchLimit as String] = kSecMatchLimitOne
-+        var result: CFTypeRef?
-+        let status = SecItemCopyMatching(attributes as CFDictionary, &result)
-+        return (status, result as? Data)
-+    }
-+    func remove(synchronizable: Bool) -> Int32 {
-+        SecItemDelete(query(synchronizable) as CFDictionary)
-+    }
-+}
-+// END CREDENTIAL SAVE POLICY
-+
-+// Imports and configuration writes have no interactive draft to keep.
-+extension ProviderCredentialSaveResult {
-+    var operationMessage: String {
-+        switch self {
-+        case .verified: return userMessage
-+        case .emptyInput: return "API key cannot be empty."
-+        case let .failed(stage, status):
-+            return "API key was not saved (\(stage), OSStatus \(status))."
-+        case let .uncertain(stage, status):
-+            let code = status.map { ", OSStatus \($0)" } ?? ""
-+            return "API key save could not be verified (\(stage)\(code)). The key may already have been written."
-+        }
-+    }
-+}
-+
- enum ProviderKeychainHelper {
-     private static let account = "api-key"
- 
-@@ -3629,32 +3779,27 @@ enum ProviderKeychainHelper {
-         UserDefaults.standard.set(date, forKey: apiKeySavedAtUDKey(instanceId: instanceId))
-     }
- 
--    static func saveAPIKey(_ key: String, instanceId: String, caller: String = #function) {
--        let service = "com.openminis.app.provider.\(instanceId)"
--        // Delete both legacy (non-sync) and synchronizable entries
--        let deleteQuery: [String: Any] = [
--            kSecClass as String: kSecClassGenericPassword,
--            kSecAttrService as String: service,
--            kSecAttrAccount as String: account,
--        ]
--        SecItemDelete(deleteQuery as CFDictionary)
--        var syncDelete = deleteQuery
--        syncDelete[kSecAttrSynchronizable as String] = true
--        SecItemDelete(syncDelete as CFDictionary)
--        // Save with iCloud Keychain sync enabled - except the key of a provider
--        // kept on this device (MinisMac --dev-provider), which must not reach
--        // iCloud Keychain either.
-+    // SOURCE_ONLY_NOT_IN_IPA: caller-visible outcome; legacy callers may
-+    // discard it but can no longer stamp/notify a failed write as successful.
-+    private static let apiKeySaveLock = NSLock()
-+
-+    @discardableResult
-+    static func saveAPIKey(_ key: String, instanceId: String,
-+                           savedAt: Date? = nil, caller: String = #function) -> ProviderCredentialSaveResult {
-+        apiKeySaveLock.lock()
-+        defer { apiKeySaveLock.unlock() }
-         let synchronizable = LocalOnlyProviders.rules.keySynchronizable(instanceID: instanceId)
--        var addQuery = deleteQuery
--        addQuery[kSecValueData as String] = Data(key.utf8)
--        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
--        addQuery[kSecAttrSynchronizable as String] = synchronizable
--        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
--        // Stamp the local save time for iCloud LWW conflict resolution.
--        stampAPIKeySavedAt(Date(), instanceId: instanceId)
--        AppLogger(category: "Keychain").info("write apiKey instanceId=\(instanceId.prefix(8)) keyLen=\(key.count) sync=\(synchronizable) addStatus=\(addStatus) caller=\(caller)")
--        // Refresh credential-derived UI (provider list "configured" dot, etc).
--        notifyAuthChanged(instanceId: instanceId)
-+        let adapter = ProviderCredentialKeychainAdapter(
-+            service: "com.openminis.app.provider.\(instanceId)", account: account)
-+        let result = ProviderCredentialWriter.save(
-+            Data(key.utf8), synchronizable: synchronizable, using: adapter)
-+        if result == .verified {
-+            stampAPIKeySavedAt(savedAt ?? Date(), instanceId: instanceId)
-+            notifyAuthChanged(instanceId: instanceId)
-+        }
-+        // No secret bytes, input length, or query result in diagnostics.
-+        AppLogger(category: "Keychain").info("API key save outcome: \(result.userMessage)")
-+        return result
-     }
- 
-     static func loadAPIKey(instanceId: String, caller: String = #function) -> String? {
-diff --git a/src/ios/Providers/ProviderMigration.swift b/src/ios/Providers/ProviderMigration.swift
-index 5341e1a..6f9bd50 100644
---- a/src/ios/Providers/ProviderMigration.swift
-+++ b/src/ios/Providers/ProviderMigration.swift
-@@ -16,8 +16,17 @@ enum ProviderMigration {
-     static func migrateIfNeeded(store: ProviderConfigStore) {
-         if !UserDefaults.standard.bool(forKey: migrationKey) {
-             logger.info("Starting provider migration from legacy config")
--            migrate(store: store)
-+            do {
-+                try migrate(store: store)
-+            } catch {
-+                logger.warning("Legacy provider migration incomplete. Preserving existing configuration.")
-+                return
-+            }
-             UserDefaults.standard.set(true, forKey: migrationKey)
-+            for provider in ["Anthropic", "Gemini", "OpenAI"] {
-+                UserDefaults.standard.removeObject(forKey: migrationKey + ".draft." + provider)
-+            }
-+            UserDefaults.standard.removeObject(forKey: migrationKey + ".pending")
-             logger.info("Provider migration complete")
-         }
- 
-@@ -101,15 +110,24 @@ enum ProviderMigration {
- 
-     // MARK: - V1: Legacy migration
- 
--    private static func migrate(store: ProviderConfigStore) {
-+    private enum MigrationFailure: Error { case unreadable, notVerified, changedConfiguration }
-+
-+    private static func migrate(store: ProviderConfigStore) throws {
-+        // Preserve changes made between an incomplete migration and the next launch.
-+        let pending = migrationKey + ".pending"
-+        if UserDefaults.standard.bool(forKey: pending) && !store.instances.isEmpty {
-+            throw MigrationFailure.changedConfiguration
-+        }
-+        UserDefaults.standard.set(true, forKey: pending)
-         var config = ProviderConfig.empty
-         var firstGroupEntryIds: [String] = []
- 
-         // MARK: - Anthropic
- 
-         // API Key
--        if let key = readLegacyKeychain(service: "com.openminis.app.anthropic-api-key") {
-+        if let key = try readLegacyKeychain(service: "com.openminis.app.anthropic-api-key") {
-             let instance = ProviderInstance(
-+                id: pendingID("Anthropic"),
-                 label: "Anthropic API Key",
-                 providerType: .anthropic,
-                 credentialType: .apiKey
-@@ -120,7 +138,9 @@ enum ProviderMigration {
-             }
-             config.modelEntries.append(contentsOf: entries)
-             // Save key to new keychain location
--            ProviderKeychainHelper.saveAPIKey(key, instanceId: instance.id)
-+            guard ProviderKeychainHelper.saveAPIKey(key, instanceId: instance.id) == .verified else {
-+                throw MigrationFailure.notVerified
-+            }
- 
-             if isLegacyActiveProvider("API Key") {
-                 firstGroupEntryIds = entries.map(\.id)
-@@ -148,8 +168,9 @@ enum ProviderMigration {
-         // MARK: - Gemini
- 
-         // API Key
--        if let key = readLegacyKeychain(service: "com.openminis.app.gemini-api-key") {
-+        if let key = try readLegacyKeychain(service: "com.openminis.app.gemini-api-key") {
-             let instance = ProviderInstance(
-+                id: pendingID("Gemini"),
-                 label: "Gemini API Key",
-                 providerType: .gemini,
-                 credentialType: .apiKey
-@@ -159,7 +180,9 @@ enum ProviderMigration {
-                 ModelEntry(providerInstanceId: instance.id, model: $0)
-             }
-             config.modelEntries.append(contentsOf: entries)
--            ProviderKeychainHelper.saveAPIKey(key, instanceId: instance.id)
-+            guard ProviderKeychainHelper.saveAPIKey(key, instanceId: instance.id) == .verified else {
-+                throw MigrationFailure.notVerified
-+            }
- 
-             if isLegacyActiveProvider("Gemini API Key") {
-                 firstGroupEntryIds = entries.map(\.id)
-@@ -187,8 +210,9 @@ enum ProviderMigration {
-         // MARK: - OpenAI
- 
-         // API Key
--        if let key = readLegacyKeychain(service: "com.openminis.app.openai-api-key") {
-+        if let key = try readLegacyKeychain(service: "com.openminis.app.openai-api-key") {
-             let instance = ProviderInstance(
-+                id: pendingID("OpenAI"),
-                 label: "OpenAI API Key",
-                 providerType: .openAI,
-                 credentialType: .apiKey
-@@ -198,7 +222,9 @@ enum ProviderMigration {
-                 ModelEntry(providerInstanceId: instance.id, model: $0)
-             }
-             config.modelEntries.append(contentsOf: entries)
--            ProviderKeychainHelper.saveAPIKey(key, instanceId: instance.id)
-+            guard ProviderKeychainHelper.saveAPIKey(key, instanceId: instance.id) == .verified else {
-+                throw MigrationFailure.notVerified
-+            }
- 
-             if isLegacyActiveProvider("OpenAI API Key") {
-                 firstGroupEntryIds = entries.map(\.id)
-@@ -271,7 +297,15 @@ enum ProviderMigration {
- 
-     // MARK: - Legacy Helpers
- 
--    private static func readLegacyKeychain(service: String) -> String? {
-+    private static func pendingID(_ provider: String) -> String {
-+        let slot = migrationKey + ".draft." + provider
-+        if let value = UserDefaults.standard.string(forKey: slot), UUID(uuidString: value) != nil { return value }
-+        let value = UUID().uuidString
-+        UserDefaults.standard.set(value, forKey: slot)
-+        return value
-+    }
-+
-+    private static func readLegacyKeychain(service: String) throws -> String? {
-         let query: [String: Any] = [
-             kSecClass as String: kSecClassGenericPassword,
-             kSecAttrService as String: service,
-@@ -280,9 +314,13 @@ enum ProviderMigration {
-             kSecMatchLimit as String: kSecMatchLimitOne,
-         ]
-         var result: AnyObject?
--        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
--              let data = result as? Data else { return nil }
--        return String(data: data, encoding: .utf8)
-+        let status = SecItemCopyMatching(query as CFDictionary, &result)
-+        if status == errSecItemNotFound { return nil }
-+        guard status == errSecSuccess, let data = result as? Data,
-+              let value = String(data: data, encoding: .utf8), !value.isEmpty else {
-+            throw MigrationFailure.unreadable
-+        }
-+        return value
-     }
- 
-     /// Legacy AgentModelSettings shape (for migration only).
-diff --git a/src/ios/Shared/Config/Collections/ProvidersCollection.swift b/src/ios/Shared/Config/Collections/ProvidersCollection.swift
-index 12e2efb..60e1075 100644
---- a/src/ios/Shared/Config/Collections/ProvidersCollection.swift
-+++ b/src/ios/Shared/Config/Collections/ProvidersCollection.swift
-@@ -99,8 +99,11 @@ struct ProvidersCollection: ConfigCollection {
-         // Resolve the credential (literal or $$ENV) BEFORE creating the
-         // instance, so a bad $$ reference fails the add atomically.
-         var resolvedKey: String? = nil
--        if case .string(let rawKey)? = dict["apiKey"], !rawKey.isEmpty {
--            resolvedKey = try Self.resolveSecret(rawKey)
-+        if let supplied = dict["apiKey"] {
-+            guard case .string(let rawKey) = supplied else {
-+                throw ConfigError.typeMismatch(expected: "string")
-+            }
-+            resolvedKey = try Self.resolveSecret(rawKey.trimmingCharacters(in: .whitespacesAndNewlines))
-         }
- 
-         var customBaseURL: String? = nil
-@@ -126,12 +129,26 @@ struct ProvidersCollection: ConfigCollection {
-         // Save credential to Keychain BEFORE addInstance() so the model-refresh
-         // it kicks off can authenticate.
-         if let key = resolvedKey {
--            ProviderKeychainHelper.saveAPIKey(key, instanceId: instance.id)
-+            try Self.saveVerifiedAPIKey(key, instanceId: instance.id)
-         }
-         store.addInstance(instance)
-         return instance.id
-     }
- 
-+    // An omitted key is optional. An explicitly requested API key write must
-+    // verify, even if an environment reference resolved to an empty string.
-+    private static func saveVerifiedAPIKey(_ key: String, instanceId: String) throws {
-+        guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-+            throw ConfigError.invalidValue("API key cannot be empty")
-+        }
-+        let result = ProviderKeychainHelper.saveAPIKey(key, instanceId: instanceId)
-+        switch result {
-+        case .verified: return
-+        case .emptyInput: throw ConfigError.invalidValue(result.operationMessage)
-+        case .failed, .uncertain: throw ConfigError.io(result.operationMessage)
-+        }
-+    }
-+
-     func remove(id: String) throws {
-         throw ConfigError.permissionDenied(
-             reason: "Removing a provider may orphan its models/groups and break later tool calls — use the Settings UI"
-@@ -248,9 +265,9 @@ struct ProvidersCollection: ConfigCollection {
-                     throw ConfigError.invalidValue("API key cannot be empty")
-                 }
-                 let resolved = try Self.resolveSecret(trimmed)
--                ProviderKeychainHelper.saveAPIKey(resolved, instanceId: id)
--                // Keep the instance's credentialType consistent with having a key.
--                try? mutate(id) { _ in }   // touch → updateInstance persists/notifies
-+                try Self.saveVerifiedAPIKey(resolved, instanceId: id)
-+                // Only publish the verified change. Propagate a lost instance.
-+                try mutate(id) { _ in }
-             }
-         )
-     }
 diff --git a/src/ios/Views/Chat/AIChatView/Floating/FloatingWindowChrome.swift b/src/ios/Views/Chat/AIChatView/Floating/FloatingWindowChrome.swift
 index b84e8f7..48ea819 100644
 --- a/src/ios/Views/Chat/AIChatView/Floating/FloatingWindowChrome.swift
@@ -771,235 +206,8 @@ index 867cc96..927bacf 100644
      }
  
      func makeUIView(context: Context) -> ProbeView {
-diff --git a/src/ios/Views/Providers/AddProviderView.swift b/src/ios/Views/Providers/AddProviderView.swift
-index 7e6074e..93d5915 100644
---- a/src/ios/Views/Providers/AddProviderView.swift
-+++ b/src/ios/Views/Providers/AddProviderView.swift
-@@ -204,6 +204,8 @@ struct AddProviderView: View {
-     @State private var manualOAuthTokenInput = ""
-     @State private var isSaving = false
-     @State private var errorMessage: String?
-+    // Retry uncertain saves against the same draft, isolated from OAuth and keyless IDs.
-+    @State private var apiKeyDraftID = UUID().uuidString
-     @State private var pendingInstanceId = UUID().uuidString
-     @State private var pendingOAuthDone = false
-     @State private var oauthMaskedToken: String?
-@@ -432,9 +434,12 @@ struct AddProviderView: View {
-                 showImportResult = true
-                 return
-             }
--            if let label = store.importInstanceJSON(json) {
-+            var keyFailure: ProviderCredentialSaveResult?
-+            if let label = store.importInstanceJSON(json, onAPIKeyFailure: { keyFailure = $0 }) {
-                 importMessage = AppLocalized("Imported provider \"\(label)\" successfully.")
-                 importSucceeded = true
-+            } else if let failure = keyFailure {
-+                importMessage = failure.operationMessage
-             } else {
-                 importMessage = AppLocalized("Invalid provider configuration file.")
-             }
-@@ -1188,7 +1193,7 @@ struct AddProviderView: View {
-     // MARK: - Actions
- 
-     private func saveApiKeyInstance() {
--        guard let type = selectedType else { return }
-+        guard !isSaving, let type = selectedType else { return }
-         let trimmedKey = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-         let trimmedLabel = labelInput.trimmingCharacters(in: .whitespaces)
-         let trimmedBase = customBaseURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
-@@ -1200,8 +1205,11 @@ struct AddProviderView: View {
-         let effectiveType: ProviderType = (type == .openAI && useResponsesAPI) ? .openAIResponses : type
- 
-         isSaving = true
-+        defer { isSaving = false }
-+        errorMessage = nil
-         let base = trimmedBase.isEmpty ? nil : trimmedBase
-         let instance = ProviderInstance(
-+            id: trimmedKey.isEmpty ? UUID().uuidString : apiKeyDraftID,
-             label: trimmedLabel.isEmpty ? defaultLabel(for: effectiveType) : trimmedLabel,
-             providerType: effectiveType,
-             credentialType: .apiKey,
-@@ -1211,10 +1219,13 @@ struct AddProviderView: View {
-         // Nothing to store for a keyless endpoint — and never write an empty
-         // string to the Keychain (hasAnyCredential treats empty as absent).
-         if !trimmedKey.isEmpty {
--            ProviderKeychainHelper.saveAPIKey(trimmedKey, instanceId: instance.id)
-+            let result = ProviderKeychainHelper.saveAPIKey(trimmedKey, instanceId: instance.id)
-+            guard result == .verified else {
-+                errorMessage = result.userMessage
-+                return
-+            }
-         }
-         store.addInstance(instance)
--        isSaving = false
-         dismiss()
-     }
- 
-@@ -1312,6 +1323,7 @@ struct AddProviderView: View {
-     }
- 
-     private func goBack() {
-+        apiKeyDraftID = UUID().uuidString
-         // Voice-template entry skipped the credential step, so Back returns
-         // all the way to the type list (and clears the prefilled fields) rather
-         // than dropping the user onto a credential picker they never saw.
-diff --git a/src/ios/Views/Providers/ProviderInstanceDetailView.swift b/src/ios/Views/Providers/ProviderInstanceDetailView.swift
-index 54e8a67..cb60575 100644
---- a/src/ios/Views/Providers/ProviderInstanceDetailView.swift
-+++ b/src/ios/Views/Providers/ProviderInstanceDetailView.swift
-@@ -12,6 +12,12 @@ struct ProviderInstanceDetailView: View {
-     /// [T-copilot-provider] Same device-code shape as Kimi's.
-     @State private var showCopilotLogin = false
-     @State private var keyInputText = ""
-+    @State private var keyDraftLoaded = false
-+    @State private var draftOwner: String?
-+    @State private var unsavedKey = false
-+    @State private var askBeforeLeaving = false
-+    @State private var keySaveMessage: String?
-+    @State private var keySaveFailed = false
-     @State private var isFetchingModels = false
-     /// [T-thinking-rules-ui-fix] Owned HERE, not inside ThinkingRulesSection: a .sheet on a
-     /// Section inside a Form has no stable host and dismissed the whole settings stack.
-@@ -53,6 +59,31 @@ struct ProviderInstanceDetailView: View {
-             }
-         }
-         .navigationTitle(instance?.label ?? "Provider")
-+        #if os(iOS)
-+        .navigationBarBackButtonHidden(unsavedKey)
-+        .interactiveDismissDisabled(unsavedKey)
-+        .toolbar {
-+            if unsavedKey {
-+                ToolbarItem(placement: .navigationBarLeading) {
-+                    Button { askBeforeLeaving = true } label: {
-+                        Label("返回", systemImage: "chevron.backward")
-+                    }
-+                    .confirmationDialog("密钥修改尚未确认", isPresented: $askBeforeLeaving, titleVisibility: .visible) {
-+                        Button("保存并返回") { commitDraft(leaving: true) }
-+                            .disabled(keyInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-+                        Button("放弃草稿并返回", role: .destructive) {
-+                            keyInputText = ""
-+                            unsavedKey = false
-+                            dismiss()
-+                        }
-+                        Button("继续编辑", role: .cancel) {}
-+                    } message: {
-+                        Text("放弃草稿不会撤销已经写入钥匙串的内容。")
-+                    }
-+                }
-+            }
-+        }
-+        #endif
-         .navigationBarTitleDisplayMode(.inline)
-         .toolbar {
-             ToolbarItem(placement: .primaryAction) {
-@@ -505,51 +536,68 @@ struct ProviderInstanceDetailView: View {
-         }
-     }
- 
-+    private func commitDraft(leaving: Bool) {
-+        guard unsavedKey, let current = instance, current.id == draftOwner,
-+              current.credentialType == .apiKey else {
-+            keySaveFailed = true
-+            keySaveMessage = "提供商或凭据类型已改变，未写入。"
-+            return
-+        }
-+        let draft = keyInputText.trimmingCharacters(in: .whitespacesAndNewlines)
-+        guard !draft.isEmpty else { return }
-+        let result = ProviderKeychainHelper.saveAPIKey(draft, instanceId: current.id)
-+        keySaveFailed = result != .verified
-+        keySaveMessage = result.userMessage
-+        guard result == .verified else { return }
-+        keyInputText = draft
-+        unsavedKey = false
-+        showKeyRevealed = false
-+        if leaving { dismiss() }
-+    }
-+
-     @ViewBuilder
-     private func apiKeyCredentialView(_ instance: ProviderInstance) -> some View {
-         let rawKey = ProviderKeychainHelper.loadAPIKey(instanceId: instance.id)
--
--        HStack {
--            // [issue #441] Was a plain TextField with its glyphs cleared and a
--            // bullet overlay, chosen to avoid the "password keyboard". That kept
--            // the normal keyboard, including third-party IMEs, while the user
--            // typed a hidden key. `ProviderSecretField` is a real secure field
--            // while it is edited with the eye closed and a plain field once the
--            // eye is open. It is unfocused-masked by drawn bullets, so the field
--            // stays tappable without revealing first
--            // ([T-provider-key-field-masked-untappable]), and it is never secure
--            // while the Label above is edited (see `ProviderSecretEntryPolicy`).
--            ProviderSecretField(placeholder: keyPlaceholder(instance.providerType),
--                                text: $keyInputText,
--                                revealed: showKeyRevealed)
--            .onAppear {
--                AppLogger(category: "Provider").info("apiKeyTextField onAppear instanceId=\(instance.id.prefix(8)) rawKeyHit=\(rawKey != nil) rawKeyLen=\(rawKey?.count ?? 0) prevTextLen=\(keyInputText.count)")
--                keyInputText = rawKey ?? ""
--            }
--            .onChange(of: keyInputText) { newValue in
--                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
--                if trimmed.isEmpty {
--                    AppLogger(category: "Provider").warning("apiKeyTextField onChange→DELETE instanceId=\(instance.id.prefix(8)) prevRawKeyHit=\(rawKey != nil) prevRawKeyLen=\(rawKey?.count ?? 0) newLen=\(newValue.count)")
--                    ProviderKeychainHelper.deleteAPIKey(instanceId: instance.id)
--                } else {
--                    AppLogger(category: "Provider").info("apiKeyTextField onChange→SAVE instanceId=\(instance.id.prefix(8)) newLen=\(trimmed.count)")
--                    ProviderKeychainHelper.saveAPIKey(trimmed, instanceId: instance.id)
-+        VStack(alignment: .leading, spacing: 8) {
-+            HStack {
-+                ProviderSecretField(placeholder: keyPlaceholder(instance.providerType),
-+                                    text: Binding(get: { keyInputText }, set: { newText in
-+                                        guard keyDraftLoaded, draftOwner == instance.id,
-+                                              newText != keyInputText else { return }
-+                                        keyInputText = newText
-+                                        unsavedKey = true
-+                                        keySaveMessage = nil
-+                                    }),
-+                                    revealed: showKeyRevealed)
-+                    .onAppear {
-+                        // Body/onAppear reloads must not erase an unverified draft.
-+                        guard !keyDraftLoaded else { return }
-+                        draftOwner = instance.id
-+                        keyDraftLoaded = true
-+                        keyInputText = rawKey ?? ""
-+                    }
-+                Button { showKeyRevealed.toggle() } label: {
-+                    Image(systemName: showKeyRevealed ? "eye.slash" : "eye")
-+                        .foregroundStyle(.secondary)
-                 }
-+                .buttonStyle(.plain)
-+            }
-+            // Explicit commit: clearing/editing the field NEVER deletes an item.
-+            Button("保存并核验密钥") { commitDraft(leaving: false) }
-+                .buttonStyle(.borderless)
-+                .disabled(!unsavedKey || keyInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-+            if let message = keySaveMessage {
-+                Text(message)
-+                    .font(.caption)
-+                    .foregroundColor(keySaveFailed ? .red : .secondary)
-             }
--
--            Button {
--                showKeyRevealed.toggle()
--            } label: {
--                Image(systemName: showKeyRevealed ? "eye.slash" : "eye")
--                    .foregroundStyle(.secondary)
--            }
--            .buttonStyle(.plain)
-+            Text("清空输入框会保留原密钥。请点保存并核验，或在返回时选择保存。")
-+                .font(.caption)
-+                .foregroundStyle(.secondary)
-         }
-         .contextMenu {
-             if let key = rawKey {
--                Button {
--                    Pasteboard.string = key
--                } label: {
-+                Button { Pasteboard.string = key } label: {
-                     Label("Copy API Key", systemImage: "doc.on.doc")
-                 }
-             }
 diff --git a/src/ios/Views/Settings/ToolsSettingsView.swift b/src/ios/Views/Settings/ToolsSettingsView.swift
-index e4a6744..03dddd4 100644
+index e4a6744..ec138bc 100644
 --- a/src/ios/Views/Settings/ToolsSettingsView.swift
 +++ b/src/ios/Views/Settings/ToolsSettingsView.swift
 @@ -17,6 +17,9 @@ struct ToolsSettingsView: View {
@@ -1012,7 +220,7 @@ index e4a6744..03dddd4 100644
              // [T-sub-agents-v1] No Agents section here, and deliberately not
              // even a read-only pointer row: the switch belongs to the Sub Agents
              // page, next to the definitions it governs.
-@@ -83,3 +86,82 @@ struct ToolsSettingsView: View {
+@@ -83,3 +86,108 @@ struct ToolsSettingsView: View {
          }
      }
  }
@@ -1032,20 +240,39 @@ index e4a6744..03dddd4 100644
 +            }
 +        }
 +    }
-+    @State private var states: [String: Bool] = [:]
++    @AppStorage("engineering.diagnostics.enabled") private var diagnosticsEnabled = false
++    @AppStorage("engineering.build.enabled") private var buildEnabled = false
++    @AppStorage("engineering.cache.enabled") private var cacheEnabled = false
++    @AppStorage("engineering.migration.enabled") private var migrationEnabled = false
++    @AppStorage("engineering.mcp.enabled") private var mcpEnabled = false
++    @AppStorage("engineering.device.enabled") private var deviceEnabled = false
++
 +    @State private var busy = false
++    @State private var stateVerified = false
 +    @State private var jitMode = "尚未取得状态"
 +    @State private var failure: String?
++
++    private var statesBinding: [String: Binding<Bool>] {
++        [
++            "diagnostics": $diagnosticsEnabled, "build": $buildEnabled,
++            "cache": $cacheEnabled, "migration": $migrationEnabled,
++            "mcp": $mcpEnabled, "device": $deviceEnabled
++        ]
++    }
 +
 +    var body: some View {
 +        Section {
 +            LabeledContent("当前运行模式", value: jitMode)
++            LabeledContent("工程开关状态", value: stateVerified ? "已核实" : (busy ? "正在核对" : "未读取"))
 +            ForEach(Capability.allCases, id: \.rawValue) { feature in
-+                if let value = states[feature.rawValue] {
-+                    Toggle(feature.title, isOn: Binding(get: { value }, set: { requested in
-+                        refresh(feature, requested)
-+                    }))
-+                    .disabled(busy)
++                if let binding = statesBinding[feature.rawValue] {
++                    Toggle(feature.title, isOn: Binding(
++                        get: { binding.wrappedValue },
++                        set: { requested in
++                            refresh(feature, requested)
++                        }
++                    ))
++                    .disabled(busy || !stateVerified)
 +                } else {
 +                    HStack { Text(feature.title); Spacer(); Text("未读取").foregroundStyle(.secondary) }
 +                }
@@ -1055,15 +282,16 @@ index e4a6744..03dddd4 100644
 +        } header: {
 +            Text("开发工具")
 +        } footer: {
-+            Text("开关只影响下次工具调用，不中断当前任务。缓存还需工程标记和可用的 ccache。MCP 需另行注册。设备诊断还需单次手动确认和本机 SSH 授权，不会自动连接。")
++            Text("开关状态由 @AppStorage 持久保存；启动容器并核实工具状态后才能操作。只有工具脚本返回并核实成功后，设置才会更新。重启后会重新读取并同步状态。")
 +        }
 +        .onAppear { refresh() }
 +    }
 +    @MainActor private func refresh(_ feature: Capability? = nil, _ on: Bool = false) {
 +        guard !busy else { return }
++        failure = nil
++        stateVerified = false
 +        jitMode = "容器未启动"
 +        guard ISHKernel.shared.isBooted else {
-+            states = [:]
 +            failure = "容器尚未运行。请先打开终端，再重新读取。"
 +            return
 +        }
@@ -1086,11 +314,17 @@ index e4a6744..03dddd4 100644
 +            busy = false
 +            guard let result, Set(result.keys) == Set(Capability.allCases.map(\.rawValue)),
 +                  feature.map({ result[$0.rawValue] == on }) ?? true else {
-+                states = [:]
 +                failure = "无法核实状态。请检查容器内 Python 3、工具文件及可用空间。"
 +                return
 +            }
-+            states = result
++            stateVerified = true
++            // 把脚本返回的结果写回到各个 @AppStorage
++            diagnosticsEnabled = result["diagnostics"] ?? false
++            buildEnabled = result["build"] ?? false
++            cacheEnabled = result["cache"] ?? false
++            migrationEnabled = result["migration"] ?? false
++            mcpEnabled = result["mcp"] ?? false
++            deviceEnabled = result["device"] ?? false
 +        }
 +    }
 +}

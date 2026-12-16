@@ -1,7 +1,14 @@
-# Minis iOS build validation
+# Minis iOS public development build
 
-This independent GPLv3 development patch targets [OpenMinis/OpenMinis](https://github.com/OpenMinis/OpenMinis/tree/91901db77349579890c2449d607a19e93caf5274) at tag `ios-v1.17-beta-build16`. It changes API key write handling, readback checks, error reporting, cloud timestamps, and migration for providers. The upstream build scripts determine the native dependency versions, app version and runtime mode. There are no private signing materials or personal development images here.
+This public branch targets the upstream `ios-v1.17-beta-build16` source at commit `91901db77349579890c2449d607a19e93caf5274`.
 
-The workflow uses GitHub-hosted macOS and Xcode. It applies the patch, checks direct call sites, type-checks the Security adapter, tests the extracted policy with memory-only data, and attempts the upstream unsigned device build. An unsigned archive is for engineering inspection only. A successful build cannot confirm iOS Keychain identity, UI navigation or persistence after restart. Test with synthetic items under an isolated development identity. Do not rely on this branch to recover previous secrets.
+The patch contains only the Minis development-tool surface:
 
-For a local build, follow the pinned upstream BUILDING.md. Apply `git apply /path/to/Minis.patch` from the upstream checkout. See the workflow for the specific build invocation. Keep all secrets and local configuration outside this repository.
+- persistent native SwiftUI switches for engineering diagnostics, manual builds, cache, migration checks, read-only MCP, and read-only device diagnostics;
+- local `minis-engineer`, `minis-project`, `minis-migration`, `minis-features`, `minis-ccache`, `minis-device`, and `minis-engineering-mcp` helpers;
+- AI tool-routing guidance for the engineering helpers;
+- iSH JIT emission configuration and pre-iOS-27 SDK compatibility guards.
+
+It does **not** change the provider Keychain/API-key implementation, include user IPA/backup data, or contain signing materials. The CI workflow applies the patch to a clean public upstream checkout, verifies the exact path scope, runs syntax and scope checks, and attempts an unsigned iOS device build on GitHub-hosted macOS with Xcode.
+
+An unsigned archive is for engineering inspection only. A successful CI run does not prove signing, installation, Keychain behavior, device startup, JIT execution, or persistence after an app restart. Do not use this branch to recover credentials. Follow the pinned upstream `BUILDING.md` for local work and keep secrets and local configuration outside this repository.
