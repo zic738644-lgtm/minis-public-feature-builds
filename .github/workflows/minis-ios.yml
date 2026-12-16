@@ -1,0 +1,68 @@
+name: Minis iOS validation
+on:
+  push:
+    branches: [minis-r73-xcode]
+permissions:
+  contents: read
+jobs:
+  apple:
+    if: github.repository == 'zic738644-lgtm/minis-public-feature-builds'
+    runs-on: macos-26
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch pinned public sources and apply patch
+        run: |
+          set -eu
+          git clone -q --depth 1 --branch ios-v1.17-beta-build16 https://github.com/OpenMinis/OpenMinis.git upstream
+          test "$(git -C upstream rev-parse HEAD)" = 91901db77349579890c2449d607a19e93caf5274
+          git -C upstream apply --check "$PWD/Minis.patch"
+          git -C upstream apply "$PWD/Minis.patch"
+          python3 verify.py
+      - name: Type-check iOS Security adapter and run synthetic policy tests
+        run: |
+          set -eu
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios16.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -typecheck SecurityAdapter.swift
+          swiftc -swift-version 5 Policy.swift upstream/src/ios/Shared/Platform/LocalOnlyProviders.swift main.swift -o test-policy
+          ./test-policy
+      - name: Build public native dependencies
+        working-directory: upstream
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          set -eu
+          git submodule update --init --recursive -- deps/ish
+          test "$(git -C deps/ish rev-parse HEAD)" = 8a61cd5d3a6e226d6a56cfd556123b8658225f69
+          cp src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
+          brew install ninja llvm libarchive pkgconf meson
+          go version
+          if ! xcrun --sdk iphoneos metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
+          xcrun --sdk iphoneos metal --version
+          for item in build_ish prepare_alpine_rootfs build_lame build_ffmpeg build_rclone_ios; do
+            echo "::group::$item"
+            bash "deps/$item.sh"
+            echo '::endgroup::'
+          done
+      - name: Build unsigned iOS application
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          xcodebuild -project src/ios/Minis.xcodeproj -scheme Minis -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          app="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Minis.app"
+          test -s "$app/Minis"
+          xcrun dwarfdump --uuid "$app/Minis"
+          mkdir -p "$RUNNER_TEMP/export/Payload"
+          ditto "$app" "$RUNNER_TEMP/export/Payload/Minis.app"
+          cd "$RUNNER_TEMP/export"
+          ditto -c -k --keepParent Payload "$RUNNER_TEMP/Minis-unsigned.zip"
+          shasum -a 256 "$RUNNER_TEMP/Minis-unsigned.zip"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: minis-unsigned-development
+          path: ${{ runner.temp }}/Minis-unsigned.zip
+          retention-days: 3
+          if-no-files-found: error
