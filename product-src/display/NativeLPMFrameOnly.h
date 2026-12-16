@@ -66,9 +66,19 @@ static bool IR5Read(void *,uintptr_t a,void *out,size_t n) { memcpy(out,(const v
 static bool IR5Write(void *,uintptr_t a,const void *b,size_t n) { gR5Patch((void*)a,const_cast<void*>(b),n); return true; }
 static bool IR5Flush(void *,uintptr_t a,size_t n) { sys_icache_invalidate((void*)a,n); return true; }
 static bool IR5Region(void *,uintptr_t a,size_t n) { return IR5RX((void*)a,n); }
-static void IR5PassThrough(void *) { gR5Ready.store(false,std::memory_order_release);IR5Revoke(); }
+// B02 INTERNAL transaction inhibition, NOT an external policy cancellation.
+// Never revoke auth here: UpdatePolicy captured its generation before install.
+// External IR5Revoke (notification/conflict/watchdog) keeps its original priority.
+// IRLPMFrameContinue is required for the assembly continuation; never clear it.
+static void IR5PassThrough(void *) {
+ gR5Ready.store(false,std::memory_order_release);
+ gR5Requested.store(false,std::memory_order_release);
+}
+static bool IR5PassThroughClosed(void *) {
+ return !gR5Ready.load(std::memory_order_acquire) && !gR5Requested.load(std::memory_order_acquire);
+}
 static bool IR5Install(const mach_header_64 *h,const void *image,FindSymbolFn find,IRR5PatchMemoryFn patch){
- if(!h||!image||!find||!patch||!MatchImage(h)||gR5Ready.load(std::memory_order_acquire))return false;
+ if(!h||!image||!find||!patch||!MatchImage(h)||gR5Ready.load(std::memory_order_acquire)||gR5Auth.snapshot(mach_absolute_time()).live)return false;
  const uint8_t *base=(const uint8_t*)h;void *entry=(void*)(base+kIRFrameInfoOffset);gR5Site=(void*)(base+kIRLPMConsumerSiteOffset);void *dirty=(void*)(base+kIRDirtyGateOffset);
  if(!ResolveExact(find,image,kIRFrameInfoSymbol,entry)||memcmp(entry,kIRFrameInfoPrologue,sizeof kIRFrameInfoPrologue)||memcmp(gR5Site,kIRLPMOriginal,4)||memcmp(dirty,kIRLPMDirtyOriginal,4))return false;
  if(!IR5HeaderGap(h,&gR5Cave))return false;const uintptr_t from=(uintptr_t)gR5Site,to=(uintptr_t)gR5Cave;const int64_t delta=(int64_t)to-(int64_t)from;
@@ -83,14 +93,17 @@ static bool IR5Install(const mach_header_64 *h,const void *image,FindSymbolFn fi
  if(!IR5Read(nullptr,plan.cave,plan.cave_before,16)||!IR5Read(nullptr,plan.dirty,plan.dirty_before,4)||!IR5Read(nullptr,plan.site,plan.site_before,4)){gR5Fault.store(true,std::memory_order_release);dispatch_source_cancel(gR5Timer);return false;}
  memcpy(plan.dirty_before,kIRLPMDirtyOriginal,4);memcpy(plan.dirty_after,kIRNop,4);
  memcpy(plan.site_before,kIRLPMOriginal,4);memcpy(plan.site_after,&gR5Branch,4);
- const irpatch::IO io={nullptr,&IR5Read,&IR5Write,&IR5Flush,&IR5Region,&IR5PassThrough};
+ const irpatch::IO io={nullptr,&IR5Read,&IR5Write,&IR5Flush,&IR5Region,&IR5PassThrough,&IR5PassThroughClosed};
  const irpatch::Result result=gR5Transaction.run(plan,io);
  if(!result.ready()){gR5Fault.store(true,std::memory_order_release);dispatch_source_cancel(gR5Timer);return false;}
  gR5Ready.store(true,std::memory_order_release);return true;
 }
 static void IR5Tick(void){@autoreleasepool{int thermal=-1;bool actual=false;@try{NSInteger v=NSProcessInfo.processInfo.thermalState;if(v==0||v==1)thermal=(int)v;actual=NSProcessInfo.processInfo.lowPowerModeEnabled;}@catch(NSException*){}gR5Thermal.store(thermal,std::memory_order_release);gR5ActualLPM.store(actual,std::memory_order_release);auto snap=gR5Auth.snapshot(mach_absolute_time());if(snap.live&&(!actual||(thermal!=0&&thermal!=1)||gConflict.load()))gR5Auth.revokeIf(snap.state);}}
-static void IR5Publish(uint64_t expected,bool enabled,uint64_t revision,uint64_t expiry,bool actual,int thermal,bool snapshot_ok){
- if(!enabled||!actual||!snapshot_ok||(thermal!=0&&thermal!=1)||gConflict.load()||!gR5Ready.load()||!gReady.load()){gR5Auth.revokeIf(expected);gR5Requested.store(false);return;}
- gR5Requested.store(true,std::memory_order_release);if(!gR5Auth.publish(expected,revision,expiry,mach_absolute_time()))gR5Requested.store(false,std::memory_order_release);
+static bool IR5Publish(uint64_t expected,bool enabled,uint64_t revision,uint64_t expiry,bool actual,int thermal,bool snapshot_ok){
+ if(!enabled||!actual||!snapshot_ok||(thermal!=0&&thermal!=1)||gConflict.load()||!gR5Ready.load()||!gReady.load()){gR5Auth.revokeIf(expected);gR5Requested.store(false);return false;}
+ gR5Requested.store(true,std::memory_order_release);
+ // B02: revoke wins, never recapture/retry a stale generation.
+ if(!gR5Auth.publish(expected,revision,expiry,mach_absolute_time())){IR5Revoke();return false;}
+ return true;
 }
 #endif

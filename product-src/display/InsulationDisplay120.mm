@@ -33,7 +33,10 @@ static void IR5Revoke(void);
  * the typed call authenticates it. No PAC stripping or untyped raw branch. */
 static void *gOriginalRaw = nullptr;
 static DurationFn gHardware = nullptr;
-static bool gAttempted = false; // main queue only; never retry a possibly partial hook
+static bool gPreferredAttempted = false; // ordinary range/duration hook is one-shot
+static bool gNativeAttempted = false; // independent one-shot native patch transaction
+// B02: admission inhibition only; policy snapshot mutations remain main-only.
+static std::atomic<bool> gPolicyPending{false};
 static dispatch_source_t gTimer;
 static uint64_t gLeaseTicks;
 
@@ -59,18 +62,20 @@ static uint32_t PreferredDuration(void *self) {
     const uint32_t native = original(self); // always call the real original first
     const uint64_t expiry = gExpiry.load(std::memory_order_acquire);
     const uint64_t revision = gPublishedRevision.load(std::memory_order_acquire);
-    if (revision != gRevision.load(std::memory_order_acquire) ||
+    if (gPolicyPending.load(std::memory_order_acquire) ||
+        revision != gRevision.load(std::memory_order_acquire) ||
         !IRSnapshotEnabled(expiry, mach_absolute_time()) || native < 2 ||
         gConflict.load(std::memory_order_acquire)) return native;
     const uint32_t minimum = gHardware(self); // native lower bound, NEVER hooked
-    const bool current = revision == gRevision.load(std::memory_order_acquire) &&
+    const bool current = !gPolicyPending.load(std::memory_order_acquire) &&
+                         revision == gRevision.load(std::memory_order_acquire) &&
                          gExpiry.load(std::memory_order_acquire) == expiry &&
                          IRSnapshotEnabled(expiry, mach_absolute_time()) &&
                          !gConflict.load(std::memory_order_acquire);
     return IRApplyDuration(current, native, minimum);
 }
 
-static bool MatchImage(const struct mach_header_64 *h) {
+static bool MatchImage(const struct mach_header_64 *h, bool requireNativeLPMPatch = true) {
     if (!h || h->magic != MH_MAGIC_64 || h->cputype != CPU_TYPE_ARM64 ||
         (h->cpusubtype & ~CPU_SUBTYPE_MASK) != CPU_SUBTYPE_ARM64E ||
         h->ncmds > 512 || h->sizeofcmds > 1024 * 1024) return false;
@@ -98,7 +103,7 @@ static bool MatchImage(const struct mach_header_64 *h) {
         }
         p += lc->cmdsize;
     }
-    return p == end && uuid && text && nativeText;
+    return p == end && uuid && text && (!requireNativeLPMPatch || nativeText);
 }
 static void *ResolveExact(FindSymbolFn find, const void *image, const char *name,
                           void *expected) {
@@ -110,12 +115,17 @@ static void *ResolveExact(FindSymbolFn find, const void *image, const char *name
     return (a == expected || b == expected) ? expected : nullptr;
 }
 #include "NativeLPMFrameOnly.h"
-static void TryInstall(void) {
-    if (gAttempted || gConflict.load(std::memory_order_acquire)) return;
+static void TryInstall(bool nativeLPM) {
+    // nativeLPM is earned by the caller's real OS-LPM + nominal/fair snapshot.
+    // An attempted ordinary hook with no published original is terminal: never
+    // retry a possibly partial redirect or install the dependent memory patch.
+    if (gConflict.load(std::memory_order_acquire) ||
+        (gPreferredAttempted && (!gReady.load(std::memory_order_acquire) ||
+                                !nativeLPM || gNativeAttempted))) return;
     auto imageFn = reinterpret_cast<GetImageFn>(dlsym(RTLD_DEFAULT, "MSGetImageByName"));
     auto find = reinterpret_cast<FindSymbolFn>(dlsym(RTLD_DEFAULT, "MSFindSymbol"));
     auto hook = reinterpret_cast<HookFn>(dlsym(RTLD_DEFAULT, "MSHookFunction"));
-    if (!imageFn || !find || !hook) return; // initially unbound: poll without writing
+    if (!imageFn || !find || !hook) return; // unbound: no write/attempt consumed
     const mach_header_64 *header = nullptr;
     for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
         const char *name = _dyld_get_image_name(i);
@@ -125,30 +135,50 @@ static void TryInstall(void) {
         }
     }
     if (!header) return;
-    gAttempted = true; // all rejection/partial states remain disabled; no blind retry
-    if (!MatchImage(header)) return;
+    if (!MatchImage(header, false)) {
+        gPreferredAttempted = true;
+        return;
+    }
     const void *image = imageFn(kQCPath);
     if (!image) return;
-    auto base = reinterpret_cast<const uint8_t *>(header);
-    void *preferred = const_cast<uint8_t *>(base + kPreferredOffset);
-    void *hardware = const_cast<uint8_t *>(base + kHardwareOffset);
-    if (!ResolveExact(find, image, kPreferredSymbol, preferred) ||
-        !ResolveExact(find, image, kHardwareSymbol, hardware) ||
-        memcmp(preferred, kPreferredPrologue, sizeof(kPreferredPrologue)) ||
-        memcmp(hardware, kHardwarePrologue, sizeof(kHardwarePrologue))) return;
-    // The profiled header+offset is an unsigned code address; sign it using
-    // the normal C-function-pointer key/discriminator before an authenticated call.
-    gHardware = reinterpret_cast<DurationFn>(ptrauth_sign_unauthenticated(
-        hardware, ptrauth_key_function_pointer, 0));
-    if (gConflict.load(std::memory_order_acquire)) return;
-    auto patchMemory = reinterpret_cast<IRR5PatchMemoryFn>(dlsym(RTLD_DEFAULT,"MSHookMemory"));
-    if (!patchMemory || !IR5Install(header,image,find,patchMemory)) {
-        gR5Fault.store(true,std::memory_order_release);return;
+
+    // Original entry bytes are checked BEFORE the first redirect only. An
+    // OFF->ON OS-LPM transition must not reject our own installed trampoline.
+    // gHardware is also published once; never rewrite a pointer used by callers.
+    if (!gPreferredAttempted) {
+        gPreferredAttempted = true;
+        auto base = reinterpret_cast<const uint8_t *>(header);
+        void *preferred = const_cast<uint8_t *>(base + kPreferredOffset);
+        void *hardware = const_cast<uint8_t *>(base + kHardwareOffset);
+        if (!ResolveExact(find, image, kPreferredSymbol, preferred) ||
+            !ResolveExact(find, image, kHardwareSymbol, hardware) ||
+            memcmp(preferred, kPreferredPrologue, sizeof(kPreferredPrologue)) ||
+            memcmp(hardware, kHardwarePrologue, sizeof(kHardwarePrologue))) return;
+        gHardware = reinterpret_cast<DurationFn>(ptrauth_sign_unauthenticated(
+            hardware, ptrauth_key_function_pointer, 0));
+        const bool ordinaryAllowed = IRDisplayOrdinaryHookAllowed(true,
+            gConflict.load(std::memory_order_acquire));
+        if (!ordinaryAllowed) return;
+        hook(preferred, reinterpret_cast<void *>(&PreferredDuration), &gOriginalRaw);
+        if (__atomic_load_n(&gOriginalRaw, __ATOMIC_ACQUIRE))
+            gReady.store(true, std::memory_order_release);
     }
-    if (gConflict.load(std::memory_order_acquire)) {gR5Auth.revoke();return;}
-    hook(preferred, reinterpret_cast<void *>(&PreferredDuration), &gOriginalRaw);
-    if (__atomic_load_n(&gOriginalRaw, __ATOMIC_ACQUIRE)) {
-        gReady.store(true, std::memory_order_release);
+
+    // The native-only profile and transaction remain independent and one-shot.
+    // Failure keeps actual-LPM leases closed without disabling an OFF-state lease.
+    const bool nativePatchAllowed = IRDisplayNativeLPMPatchAllowed(true, nativeLPM,
+        gConflict.load(std::memory_order_acquire));
+    if (nativePatchAllowed && !gNativeAttempted) {
+        gNativeAttempted = true;
+        if (!gReady.load(std::memory_order_acquire) || !MatchImage(header, true) ||
+            gConflict.load(std::memory_order_acquire)) {
+            gR5Fault.store(true,std::memory_order_release); return;
+        }
+        auto patchMemory = reinterpret_cast<IRR5PatchMemoryFn>(dlsym(RTLD_DEFAULT,"MSHookMemory"));
+        if (!patchMemory || !IR5Install(header,image,find,patchMemory)) {
+            gR5Fault.store(true,std::memory_order_release); return;
+        }
+        if (gConflict.load(std::memory_order_acquire)) { gR5Auth.revoke(); return; }
     }
 }
 
@@ -181,9 +211,7 @@ static void UpdatePolicy(void) {
                 IRAppSetEnabled(0); // restore only already-owned legal requests; no install
                 return;
             }
-            TryInstall(); // first patch attempt is reachable only after explicit ON
-            // No original power mode, preference path or plist participates.
-            // These are genuine read-only system queries; either exception closes it.
+            // Read the real OS LPM state before installation; do not change it.
             NSProcessInfo *process = NSProcessInfo.processInfo;
             if (!process) @throw [NSException exceptionWithName:NSInternalInconsistencyException
                 reason:@"Missing process state" userInfo:nil];
@@ -192,6 +220,11 @@ static void UpdatePolicy(void) {
             nativeSystemLPM=systemLowPower;
             const int thermal = (state == NSProcessInfoThermalStateNominal ||
                                  state == NSProcessInfoThermalStateFair) ? int(state) : -1;
+            // Ordinary hook is eligible for either native-LPM state. The
+            // separate memory patch is eligible only for actual LPM and a
+            // known nominal/fair thermal snapshot.
+            const bool nativePatchEligible = systemLowPower && (thermal == 0 || thermal == 1);
+            TryInstall(nativePatchEligible);
             nativeThermal=thermal;
             snapshotValid=true; // both reads completed; never a preference fallback
             const bool basePolicy = IRDisplayPolicyEnabled(switchEnabled, snapshotValid, thermal,
@@ -200,7 +233,8 @@ static void UpdatePolicy(void) {
             if (IRDisplayLeaseAllowed(basePolicy, systemLowPower,
                     gR5Ready.load(std::memory_order_acquire), gR5Fault.load(std::memory_order_acquire))) {
                 uint64_t now = mach_absolute_time();
-                if (gLeaseTicks && now <= UINT64_MAX - gLeaseTicks &&
+                if (!gPolicyPending.load(std::memory_order_acquire) &&
+                    gLeaseTicks && now <= UINT64_MAX - gLeaseTicks &&
                     revision == gRevision.load(std::memory_order_acquire)) {
                     gPublishedRevision.store(revision, std::memory_order_release);
                     const uint64_t deadline=now+gLeaseTicks;
@@ -213,7 +247,11 @@ static void UpdatePolicy(void) {
             gExpiry.store(0, std::memory_order_release);
             gBasePolicy.store(false, std::memory_order_release);nativeWant=false;
         }
-        IR5Publish(authExpected,nativeWant,revision,gExpiry.load(std::memory_order_acquire),nativeSystemLPM,nativeThermal,snapshotValid);
+        // B02: failed native publication is a failed admission, not a live lease.
+        if (!IR5Publish(authExpected,nativeWant,revision,gExpiry.load(std::memory_order_acquire),nativeSystemLPM,nativeThermal,snapshotValid) && nativeWant) {
+            gExpiry.store(0,std::memory_order_release);
+            gBasePolicy.store(false,std::memory_order_release);
+        }
         IRAppSetEnabled(IRDisplayBasePolicyReady());
     }
 }
@@ -222,16 +260,18 @@ static void UpdatePolicyTask(void *) {
     UpdatePolicy();
 }
 static void RestoreAndUpdatePolicyTask(void *) {
-    // Main-only restoration precedes any reread/re-enable, including rapid toggles.
+    // B02: all policy snapshot writes are main-queue owned; no captured mode.
+    gRevision.fetch_add(1, std::memory_order_acq_rel);
+    gExpiry.store(0, std::memory_order_release);
+    gBasePolicy.store(false, std::memory_order_release);
+    gPolicyPending.store(false, std::memory_order_release);
     IRAppSetEnabled(0);
     UpdatePolicy();
 }
 static void RevokeAndSchedulePolicy(void) {
-    // Notifications may arrive off-main. Revoke every admission immediately;
-    // never carry stale switch or policy fields into queued work.
-    gRevision.fetch_add(1, std::memory_order_acq_rel);
-    gExpiry.store(0, std::memory_order_release);
-    gBasePolicy.store(false, std::memory_order_release);
+    // B02: off-main callbacks touch only atomic inhibition and auth revocation.
+    // Main task rereads current state. External revoke must defeat in-flight CAS.
+    gPolicyPending.store(true, std::memory_order_release);
     IR5Revoke();
     dispatch_async_f(dispatch_get_main_queue(), nullptr, &RestoreAndUpdatePolicyTask);
 }
@@ -291,7 +331,8 @@ __attribute__((constructor)) static void InitializeDisplayModule(void) {
 extern "C" int IRDisplayOverrideActive(void) {
     uint64_t expiry = gExpiry.load(std::memory_order_acquire);
     uint64_t revision = gPublishedRevision.load(std::memory_order_acquire);
-    return gReady.load(std::memory_order_acquire) &&
+    return !gPolicyPending.load(std::memory_order_acquire) &&
+           gReady.load(std::memory_order_acquire) &&
            revision == gRevision.load(std::memory_order_acquire) &&
            IRSnapshotEnabled(expiry, mach_absolute_time()) &&
            !gConflict.load(std::memory_order_acquire);

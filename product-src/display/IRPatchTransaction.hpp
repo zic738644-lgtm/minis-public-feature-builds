@@ -23,7 +23,8 @@ struct IO {
   bool (*write)(void *, std::uintptr_t, const void *, std::size_t);
   bool (*flush)(void *, std::uintptr_t, std::size_t);
   bool (*rx)(void *, std::uintptr_t, std::size_t);
-  void (*pass_through)(void *); // Must make bridge fail closed BEFORE publishing.
+  void (*pass_through)(void *); // Synchronous inhibition, not policy revocation.
+  bool (*pass_through_closed)(void *); // Verify actual adapter admission state.
 };
 struct Result {
   Outcome outcome;
@@ -71,7 +72,7 @@ class Transaction {
                 bool dirty_touched, bool site_touched) {
     ready_.store(false,std::memory_order_release);
     io.pass_through(io.context);
-    bool clean = true;
+    bool clean = io.pass_through_closed(io.context);
     if (site_touched) clean = restore(io,p.site,p.site_before,p.site_after,4) && clean;
     if (dirty_touched) clean = restore(io,p.dirty,p.dirty_before,p.dirty_after,4) && clean;
     const bool retain = attempted_.load(std::memory_order_acquire);
@@ -103,12 +104,17 @@ public:
     if (!running_.compare_exchange_strong(expected,true,std::memory_order_acq_rel))
       return Result{Outcome::uncertain,Stage::busy,site_attempted(),site_attempted()};
     struct Unlock { std::atomic<bool> &v; ~Unlock(){v.store(false,std::memory_order_release);} } unlock{running_};
-    if (finished_) return last_;
-    if (!io.read || !io.write || !io.flush || !io.rx || !io.pass_through) {
+    // B02: one-shot means no cached SUCCESS on replay. Admission may have
+    // changed since initial return. No new writes and no unsafe live unpatch.
+    if (finished_) return last_.ready()
+      ? Result{Outcome::uncertain,Stage::terminal,site_attempted(),site_attempted()}
+      : last_;
+    if (!io.read || !io.write || !io.flush || !io.rx || !io.pass_through || !io.pass_through_closed) {
       finished_=true;
       return last_;
     }
     io.pass_through(io.context);
+    if (!io.pass_through_closed(io.context)) { finished_=true; return last_; }
     if (!range(p.cave,16) || !range(p.dirty,4) || !range(p.site,4) ||
         overlap(p.cave,16,p.dirty,4) || overlap(p.cave,16,p.site,4) || overlap(p.dirty,4,p.site,4) ||
         same(p.cave_before,p.cave_after,16) || same(p.dirty_before,p.dirty_after,4) || same(p.site_before,p.site_after,4)) {
@@ -134,6 +140,10 @@ public:
         !read_is(io,p.site,p.site_after,4) || !io.rx(io.context,p.cave,16) ||
         !io.rx(io.context,p.dirty,4) || !io.rx(io.context,p.site,4))
       return finish(io,p,Stage::site,true,true,true);
+    // B02: site writer may have synchronously altered admission state.
+    // Inhibit and independently verify BEFORE publishing transaction readiness.
+    io.pass_through(io.context);
+    if (!io.pass_through_closed(io.context)) return finish(io,p,Stage::site,true,true,true);
     ready_.store(true,std::memory_order_release); // GUARD_READY
     finished_=true;
     last_=Result{Outcome::ready,Stage::complete,true,true};

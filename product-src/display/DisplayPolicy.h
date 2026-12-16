@@ -12,9 +12,15 @@ static inline int IRDisplaySwitchEnabled(int synchronized, int present,
                                         int isBoolean, int value) {
     return synchronized && present && isBoolean && value;
 }
-/* Production predicates: no original power-mode enum, prefs, or writer.
- * Snapshot validity is earned only by completed read-only system queries.
- * Native profile/ABI/bit11/hardware/Auth checks remain at their consumers. */
+/* The existing Insulation CPU/GPU lowPower mode is independent and untouched.
+ * The ordinary duration hook is valid in either OS-LPM state; the narrowly
+ * scoped native patch is eligible only while real OS LPM is enabled. */
+static inline int IRDisplayOrdinaryHookAllowed(int exactProfile, int conflict) {
+    return exactProfile && !conflict;
+}
+static inline int IRDisplayNativeLPMPatchAllowed(int exactProfile, int actualLPM, int conflict) {
+    return exactProfile && actualLPM && !conflict;
+}
 static inline int IRDisplayPolicyEnabled(int switchEnabled, int snapshotValid, int thermal,
                                         int profileReady, int conflict) {
     return switchEnabled && snapshotValid && (thermal == 0 || thermal == 1) && profileReady && !conflict;
