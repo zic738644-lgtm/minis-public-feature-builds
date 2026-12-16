@@ -4,9 +4,10 @@ import subprocess,re
 def require(ok, why):
     if not ok: raise RuntimeError(why)
 root=Path('upstream')
-changes=subprocess.check_output(['git','diff','--name-only'],cwd=root,text=True).splitlines()
-require(len(changes)==10 and all(p.startswith('src/ios/') and p.endswith('.swift') for p in changes),'unexpected scope')
-subprocess.run(['git','diff','--check'],check=True,cwd=root)
+changes=subprocess.check_output(['git','diff','--cached','--name-only'],cwd=root,text=True).splitlines()
+require(len(changes)==20 and sum(p.endswith('.swift') for p in changes)==12, 'unexpected scope')
+require(all(p=='deps/build_ish.sh' or (p.startswith('src/ios/') and p.endswith('.swift')) or p.startswith('src/ios/default_mount/usr/local/bin/minis-') for p in changes), 'unexpected path')
+subprocess.run(['git','diff','--cached','--check'],check=True,cwd=root)
 store=(root/'src/ios/Providers/ProviderConfigStore.swift').read_text()
 begin=store.index('enum ProviderCredentialSaveResult:')
 end=store.index('// END CREDENTIAL SAVE POLICY',begin)
@@ -22,4 +23,4 @@ for src in (root/'src/ios').rglob('*.swift'):
         require(re.match(r'\s*(?:guard |switch |let \w+ = )ProviderKeychainHelper\.saveAPIKey\(',line), 'unchecked API key write in '+src.name)
         found+=1
 require(found==12, 'unexpected number of API key writes')
-print('Verified',len(changes),'patched Swift sources and',found,'direct API key write sites')
+print('Verified',len(changes),'patched paths and',found,'direct API key write sites')

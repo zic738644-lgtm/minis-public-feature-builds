@@ -19,7 +19,7 @@ jobs:
           git clone -q --depth 1 --branch ios-v1.17-beta-build16 https://github.com/OpenMinis/OpenMinis.git upstream
           test "$(git -C upstream rev-parse HEAD)" = 91901db77349579890c2449d607a19e93caf5274
           git -C upstream apply --check "$PWD/Minis.patch"
-          git -C upstream apply "$PWD/Minis.patch"
+          git -C upstream apply --index "$PWD/Minis.patch"
           python3 verify.py
       - name: Type-check iOS Security adapter and run synthetic policy tests
         run: |
@@ -32,6 +32,7 @@ jobs:
       - name: Build public native dependencies
         working-directory: upstream
         env:
+          MINIS_JIT_EMIT: 'true'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
           set -eu
