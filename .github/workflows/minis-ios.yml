@@ -16,7 +16,7 @@ env:
 jobs:
   apple:
     if: github.repository == 'zic738644-lgtm/minis-public-feature-builds'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -36,6 +36,9 @@ jobs:
       - name: Run public scope, script, and Swift checks
         run: |
           set -euo pipefail
+          test "$(uname -m)" = x86_64
+          printf 'Runner architecture: '; uname -m
+          printf 'Runner RAM bytes: '; sysctl -n hw.memsize
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           bash -n upstream/deps/build_ish.sh
