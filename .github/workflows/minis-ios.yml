@@ -16,7 +16,7 @@ env:
 jobs:
   apple:
     if: github.repository == 'zic738644-lgtm/minis-public-feature-builds'
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -36,9 +36,8 @@ jobs:
       - name: Run public scope, script, and Swift checks
         run: |
           set -euo pipefail
-          test "$(uname -m)" = x86_64
+          test "$(uname -m)" = arm64
           printf 'Runner architecture: '; uname -m
-          printf 'Runner RAM bytes: '; sysctl -n hw.memsize
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           bash -n upstream/deps/build_ish.sh
@@ -56,21 +55,13 @@ jobs:
           df -h
           git submodule update --init --recursive -- deps/ish
           test "$(git -C deps/ish rev-parse HEAD)" = 8a61cd5d3a6e226d6a56cfd556123b8658225f69
+          test -f deps/ish/asbestos/guest-arm64/gadgets-aarch64/entry.S
           cp src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
-          brew install ninja
-          # The Intel runner image preinstalls Python 3.15 under the framework path.
-          # Homebrew builds its own python@3.15 dependency but its normal link step
-          # conflicts with that existing idle3.15 symlink. Resolve this only inside
-          # the disposable hosted runner; do not overwrite files outside CI.
-          if ! brew install python@3.15; then
-            test -n "$(brew list --versions python@3.15)"
-            brew link --overwrite python@3.15
-          fi
-          brew list --versions python@3.15
-          python3.15 --version
-          brew install llvm lld libarchive pkgconf meson go
+          brew install ninja llvm lld libarchive pkgconf meson go
           echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
           echo "PKG_CONFIG_PATH=$(brew --prefix libarchive)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          python3 --version
+          meson --version
           ld.lld --version
           go version
           test "$(go env GOVERSION)" = 'go1.25.5'
