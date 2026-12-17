@@ -16,7 +16,7 @@ env:
 jobs:
   apple:
     if: github.repository == 'zic738644-lgtm/minis-public-feature-builds'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -38,8 +38,11 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = arm64
           printf 'Runner architecture: '; uname -m
+          sudo xcode-select --switch /Applications/Xcode_27.1.app/Contents/Developer
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          printf 'Selected iOS SDK: %s\n' "$sdk"
+          python3 -c 'import sys; v=tuple(int(x) for x in sys.argv[1].split(".")); sys.exit(0 if v >= (27, 1) else 1)' "$sdk"
           bash -n upstream/deps/build_ish.sh
           for script in minis-device minis-engineer minis-engineering-mcp minis-features minis-migration minis-project; do
             python3 -m py_compile "upstream/src/ios/default_mount/usr/local/bin/$script"
