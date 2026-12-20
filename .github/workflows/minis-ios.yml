@@ -63,6 +63,9 @@ jobs:
           brew install ninja llvm lld libarchive pkgconf meson go
           echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
           echo "PKG_CONFIG_PATH=$(brew --prefix libarchive)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/r73-python"
+          "$RUNNER_TEMP/r73-python/bin/python3" -m pip install 'tqdm==4.67.1'
+          echo "$RUNNER_TEMP/r73-python/bin" >> "$GITHUB_PATH"
           python3 --version
           meson --version
           ld.lld --version
@@ -74,21 +77,26 @@ jobs:
           xcrun --sdk iphoneos metal --version
           echo "Dependency setup finished: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
+      - name: Record and validate current R73 AOJIT images
+        run: |
+          set -euo pipefail
+          python3 scripts/r73_record_driver.py --phase record
+
       - name: Build iSH for iOS
         working-directory: upstream
         run: |
           set -euo pipefail
           echo "build_ish started: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
           bash deps/build_ish.sh
-          echo "build_ish finished: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          test -s deps/libs/libish_aot.a
+          xcrun ar -t deps/libs/libish_aot.a > "$RUNNER_TEMP/aot-archive-members.txt"
+          test "$(wc -l < "$RUNNER_TEMP/aot-archive-members.txt" | tr -d ' ')" -eq 25
+          echo "build_ish and non-empty AOT archive finished: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
-      - name: Prepare bundled Alpine rootfs
-        working-directory: upstream
+      - name: Prove recorded ABI against the actual iOS compilation
         run: |
           set -euo pipefail
-          echo "prepare_alpine_rootfs started: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-          bash deps/prepare_alpine_rootfs.sh
-          echo "prepare_alpine_rootfs finished: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          python3 scripts/r73_record_driver.py --phase abi
 
       - name: Build LAME for iOS
         working-directory: upstream
@@ -133,6 +141,7 @@ jobs:
           app="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Minis.app"
           test -s "$app/Minis"
           xcrun dwarfdump --uuid "$app/Minis"
+          python3 ../scripts/r73_aot_verify.py verify-app --macho "$app/Minis" --targets ../scripts/r73-aot-targets.json --abi-report ../r73-aot-evidence/abi/abi-report.json --out ../r73-aot-evidence/linked-app.json
           mkdir -p "$RUNNER_TEMP/export/Payload"
           ditto "$app" "$RUNNER_TEMP/export/Payload/Minis.app"
           cd "$RUNNER_TEMP/export"
@@ -145,3 +154,11 @@ jobs:
           path: ${{ runner.temp }}/Minis-unsigned.zip
           retention-days: 3
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: r73-aot-static-evidence
+          path: r73-aot-evidence/
+          retention-days: 3
+          if-no-files-found: warn
