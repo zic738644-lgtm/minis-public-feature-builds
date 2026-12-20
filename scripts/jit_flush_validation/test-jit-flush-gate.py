@@ -3,11 +3,11 @@
 import os,pathlib,subprocess,tempfile
 ROOT=pathlib.Path(os.environ.get('MINIS_JIT_CANDIDATE_ROOT','/var/minis/workspace/feature-selfcheck/jit-check/jit-flush-ios-candidate-r1'))
 with tempfile.TemporaryDirectory(prefix='jit-flush-gate-') as td:
- d=pathlib.Path(td);(d/'TargetConditionals.h').write_text('#ifndef TARGET_OS_IPHONE\n#define TARGET_OS_IPHONE 1\n#endif\n')
+ d=pathlib.Path(td);(d/'TargetConditionals.h').write_text('#ifdef TARGET_OS_IPHONE\n#undef TARGET_OS_IPHONE\n#endif\n#if defined(TEST_TARGET_OS_IPHONE)\n#define TARGET_OS_IPHONE TEST_TARGET_OS_IPHONE\n#else\n#define TARGET_OS_IPHONE 1\n#endif\n')
  source=(ROOT/'util/macopt.h').read_text(); old='#include <TargetConditionals.h>'; assert source.count(old)==1; (d/'macopt.h').write_text(source.replace(old,'#include "TargetConditionals.h"'))
  (d/'gate.c').write_text('#include "macopt.h"\n#if EXPECT && !ISH_JIT_REGION_FLUSH\n#error missing iOS flush gate\n#endif\n#if !EXPECT && ISH_JIT_REGION_FLUSH\n#error flush gate leaked to an unsupported build\n#endif\nint main(void){return 0;}\n')
  flags=['gcc','-std=c11','-Wall','-Wextra','-Werror','-nostdinc','-I',str(d),str(d/'gate.c'),'-o',str(d/'gate')]
- cases=[('iOS JIT emission', ['-D__APPLE__','-DGUEST_ARM64','-DISH_JIT','-DEXPECT=1']),('iOS AOT-only',['-D__APPLE__','-DGUEST_ARM64','-DISH_JIT','-DISH_JIT_NO_EMIT','-DEXPECT=0']),('macOS retains existing optimizer',['-D__APPLE__','-DGUEST_ARM64','-DISH_JIT','-DTARGET_OS_IPHONE=0','-DEXPECT=0']),('non-Apple host remains disabled',['-DGUEST_ARM64','-DISH_JIT','-DEXPECT=0'])]
+ cases=[('iOS JIT emission with conflicting host preset', ['-D__APPLE__','-DGUEST_ARM64','-DISH_JIT','-DTARGET_OS_IPHONE=0','-DTEST_TARGET_OS_IPHONE=1','-DEXPECT=1']),('iOS AOT-only',['-D__APPLE__','-DGUEST_ARM64','-DISH_JIT','-DISH_JIT_NO_EMIT','-DTEST_TARGET_OS_IPHONE=1','-DEXPECT=0']),('macOS retains existing optimizer',['-D__APPLE__','-DGUEST_ARM64','-DISH_JIT','-DTEST_TARGET_OS_IPHONE=0','-DEXPECT=0']),('non-Apple host remains disabled',['-DGUEST_ARM64','-DISH_JIT','-DEXPECT=0'])]
  for name,extra in cases:subprocess.run(flags+extra,check=True,timeout=20)
 text=(ROOT/'asbestos/guest-arm64/jit.c').read_text();asb=(ROOT/'asbestos/asbestos.c').read_text();hdr=(ROOT/'asbestos/asbestos.h').read_text()
 assert 'jit_flush_request();' in text and 'jit_flush_pending' not in text
