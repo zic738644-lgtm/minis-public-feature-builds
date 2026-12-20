@@ -1,8 +1,8 @@
-name: Minis iOS public development build
+name: Minis current-chat share repair unsigned build
 
 on:
   push:
-    branches: [minis-r73-xcode]
+    branches: [minis-share-current-r4-20261220]
 
 permissions:
   contents: read
@@ -32,6 +32,11 @@ jobs:
           git -C upstream apply --index "$PWD/Minis.patch"
           python3 verify.py
           python3 feature_tests.py
+          git -C upstream apply --check "$PWD/share-repair.patch"
+          git -C upstream apply --index "$PWD/share-repair.patch"
+          python3 share-identity.py upstream
+          git -C upstream add -- src/ios
+          python3 share-verify.py upstream
 
       - name: Run public scope, script, and Swift checks
         run: |
@@ -49,6 +54,11 @@ jobs:
           done
           swiftc -swift-version 5 main.swift -o "$RUNNER_TEMP/public-scope-smoke"
           "$RUNNER_TEMP/public-scope-smoke"
+          xcrun swiftc -swift-version 5 -D HANDOFF_HOST_TEST \
+            upstream/src/ios/Shared/PendingShare.swift \
+            upstream/src/ios/Shared/SharedContainerStore.swift \
+            share-tests.swift -o "$RUNNER_TEMP/share-store-tests"
+          "$RUNNER_TEMP/share-store-tests"
 
       - name: Prepare public iOS native dependency toolchain
         working-directory: upstream
@@ -142,6 +152,8 @@ jobs:
           test -s "$app/Minis"
           xcrun dwarfdump --uuid "$app/Minis"
           python3 ../scripts/r73_aot_verify.py verify-app --macho "$app/Minis" --targets ../scripts/r73-aot-targets.json --abi-report ../r73-aot-evidence/abi/abi-report.json --out ../r73-aot-evidence/linked-app.json
+          python3 "$GITHUB_WORKSPACE/share-artifact-verify.py" "$app" \
+            "$RUNNER_TEMP/share-apple-receipt.json" "$PWD"
           mkdir -p "$RUNNER_TEMP/export/Payload"
           ditto "$app" "$RUNNER_TEMP/export/Payload/Minis.app"
           cd "$RUNNER_TEMP/export"
@@ -150,8 +162,10 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: minis-unsigned-development
-          path: ${{ runner.temp }}/Minis-unsigned.zip
+          name: minis-share-current-r4-unsigned
+          path: |
+            ${{ runner.temp }}/Minis-unsigned.zip
+            ${{ runner.temp }}/share-apple-receipt.json
           retention-days: 3
           if-no-files-found: error
 
