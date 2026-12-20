@@ -2,7 +2,7 @@ name: Minis current-chat share repair unsigned build
 
 on:
   push:
-    branches: [minis-share-current-r5-20261220]
+    branches: [minis-share-current-r6-20261220]
 
 permissions:
   contents: read
@@ -74,6 +74,9 @@ jobs:
           test "$(git -C deps/ish rev-parse HEAD)" = 8a61cd5d3a6e226d6a56cfd556123b8658225f69
           git -C deps/ish apply --check "$GITHUB_WORKSPACE/share-recorder-host-uname.patch"
           git -C deps/ish apply "$GITHUB_WORKSPACE/share-recorder-host-uname.patch"
+          git -C upstream apply --check "$GITHUB_WORKSPACE/python-guest-absolute-path.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/python-guest-absolute-path.patch"
+          python3 -B "$GITHUB_WORKSPACE/test_python_guest_paths.py"
           test "$(git -C deps/ish diff --name-only)" = 'kernel/uname.c'
           python3 -c 'from pathlib import Path; assert "snprintf(uts->hostname, sizeof(uts->hostname)" in Path("deps/ish/kernel/uname.c").read_text()'
           test -f deps/ish/asbestos/guest-arm64/gadgets-aarch64/entry.S
@@ -170,7 +173,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: minis-share-current-r5-unsigned
+          name: minis-share-current-r6-unsigned
           path: |
             ${{ runner.temp }}/Minis-unsigned.zip
             ${{ runner.temp }}/share-apple-receipt.json

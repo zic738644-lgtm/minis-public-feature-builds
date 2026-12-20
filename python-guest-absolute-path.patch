@@ -1,0 +1,21 @@
+--- a/scripts/r73_record_driver.py
++++ b/scripts/r73_record_driver.py
+@@ -85,13 +85,13 @@
+  name=row['name'];mod=row['module']
+  if name in ('musl','BusyBox'):return ['/bin/sh','/tmp/r73/shell.sh','shell'],'shell'
+  if name=='Node.js':return ['/usr/bin/node','/tmp/r73/node.js'],'node'
+- if name in ('Pillow','libwebp','libjpeg-turbo'):return ['python3','/tmp/r73/python_packages.py','imaging'],'imaging'
+- if name=='NumPy':return ['python3','/tmp/r73/python_packages.py','numpy'],'numpy'
+- if name=='SQLite':return ['python3','/tmp/r73/python_packages.py','sqlite'],'sqlite'
+- if name.startswith('OpenSSL'):return ['python3','/tmp/r73/python_packages.py','tls'],'tls'
++ if name in ('Pillow','libwebp','libjpeg-turbo'):return ['/usr/bin/python3','/tmp/r73/python_packages.py','imaging'],'imaging'
++ if name=='NumPy':return ['/usr/bin/python3','/tmp/r73/python_packages.py','numpy'],'numpy'
++ if name=='SQLite':return ['/usr/bin/python3','/tmp/r73/python_packages.py','sqlite'],'sqlite'
++ if name.startswith('OpenSSL'):return ['/usr/bin/python3','/tmp/r73/python_packages.py','tls'],'tls'
+  if name=='PCRE2':return ['/bin/sh','/tmp/r73/shell.sh','pcre'],'pcre'
+  if name.startswith('OpenSSH'):return ['/bin/sh','/tmp/r73/shell.sh','ssh'],'ssh'
+- return ['python3','/tmp/r73/python_stdlib.py'],'python'
++ return ['/usr/bin/python3','/tmp/r73/python_stdlib.py'],'python'
+ 
+ def check_fixture(log,marker):
+  text=log.read_text(errors='replace')
