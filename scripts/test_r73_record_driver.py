@@ -19,8 +19,24 @@ class DriverTests(unittest.TestCase):
  def test_zlib_fixture_really_calls_shared_libz(self):
   row=next(r for r in d.CONFIG['images'] if r['name']=='zlib')
   argv,marker=d.fixture(row)
-  self.assertEqual(argv,['python3','/tmp/r73/python_stdlib.py']);self.assertEqual(marker,'python')
+  self.assertEqual(argv,['/usr/bin/python3','/tmp/r73/python_stdlib.py']);self.assertEqual(marker,'python')
   self.assertIn('zlib.compress', (S/'aot_fixtures/python_stdlib.py').read_text())
+ def test_python_fixtures_use_absolute_commands_not_host_path_resolution(self):
+  python_rows=0
+  for row in d.CONFIG['images']:
+   argv,_=d.fixture(row)
+   if argv and 'python' in argv[0]:
+    self.assertEqual(argv[0],'/usr/bin/python3',row['name']);python_rows+=1
+  self.assertEqual(python_rows,19)
+ def test_python_fixture_guard_kills_previous_bare_path_route(self):
+  from unittest.mock import patch
+  real=d.fixture
+  def old_route(row):
+   argv,marker=real(row)
+   if argv and argv[0]=='/usr/bin/python3':argv=['python3']+argv[1:]
+   return argv,marker
+  with patch.object(d,'fixture',side_effect=old_route):
+   with self.assertRaisesRegex(AssertionError,'/usr/bin/python3'):self.test_python_fixtures_use_absolute_commands_not_host_path_resolution()
  def test_sshd_uses_an_isolated_config_and_one_subsystem(self):
   from unittest.mock import patch,MagicMock
   with tempfile.TemporaryDirectory() as td:
