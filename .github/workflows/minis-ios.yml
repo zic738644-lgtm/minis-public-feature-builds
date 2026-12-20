@@ -100,6 +100,9 @@ jobs:
       - name: Record and validate current R73 AOJIT images
         run: |
           set -euo pipefail
+          python3 scripts/test_r73_uname_observer.py
+          python3 scripts/test_r73_aot_archive_members.py
+          python3 scripts/test_r73_aot_preflight_bounds.py
           python3 scripts/r73_record_driver.py --phase record
 
       - name: Build iSH for iOS
@@ -109,8 +112,12 @@ jobs:
           echo "build_ish started: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
           bash deps/build_ish.sh
           test -s deps/libs/libish_aot.a
-          xcrun ar -t deps/libs/libish_aot.a > "$RUNNER_TEMP/aot-archive-members.txt"
-          test "$(wc -l < "$RUNNER_TEMP/aot-archive-members.txt" | tr -d ' ')" -eq 25
+          mkdir -p "$GITHUB_WORKSPACE/r73-aot-evidence/archive"
+          xcrun ar -t deps/libs/libish_aot.a > "$GITHUB_WORKSPACE/r73-aot-evidence/archive/members.txt"
+          python3 ../scripts/r73_aot_archive_members.py \
+            --targets ../scripts/r73-aot-targets.json \
+            --members "$GITHUB_WORKSPACE/r73-aot-evidence/archive/members.txt" \
+            > "$GITHUB_WORKSPACE/r73-aot-evidence/archive/result.json"
           echo "build_ish and non-empty AOT archive finished: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
       - name: Prove recorded ABI against the actual iOS compilation
