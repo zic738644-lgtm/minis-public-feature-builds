@@ -85,4 +85,15 @@ for name in (
     require(b"/var/minis" not in text and b"/var/mobile" not in text,
             "private path in newly bundled helper: " + path.name)
 
-print("Verified public scope:", len(changes), "paths; no Keychain patch; tool fingerprints and fail-closed switches PASS")
+device_tool=(root/'src/ios/default_mount/usr/local/bin/minis-device').read_text()
+for token in ('MINIS_DEVICE_IDENTITY_FILE','MINIS_DEVICE_KNOWN_HOSTS','StrictHostKeyChecking=yes','PasswordAuthentication=no'):
+    require(token in device_tool,'missing strict configurable device SSH contract: '+token)
+mcp_tool=(root/'src/ios/default_mount/usr/local/bin/minis-engineering-mcp').read_text()
+for token in ('def request_id(q):','-32602','-32700','Internal error'):
+    require(token in mcp_tool,'missing JSON-RPC error contract: '+token)
+workflow_path=Path(__file__).resolve().with_name('minis-ios.yml')
+if not workflow_path.exists():workflow_path=Path(__file__).resolve().parent/'.github'/'workflows'/'minis-ios.yml'
+workflow=workflow_path.read_text()
+require("MINIS_JIT_EMIT: 'true'" in workflow,'CI is not explicitly configured for emitted JIT code')
+require('8a61cd5d3a6e226d6a56cfd556123b8658225f69' in workflow,'iSH submodule is not pinned')
+print('Verified public scope:', len(changes), 'paths; strict SSH, JSON-RPC, and JIT build contracts PASS')

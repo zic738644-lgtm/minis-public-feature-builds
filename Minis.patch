@@ -342,28 +342,48 @@ index 0000000..b3f2d27
 +exec /lib/ld-musl-aarch64.so.1 --library-path "$dir/minis-r72:/usr/lib:/lib" "$dir/minis-r72/ccache" "$@"
 diff --git a/src/ios/default_mount/usr/local/bin/minis-device b/src/ios/default_mount/usr/local/bin/minis-device
 new file mode 100755
-index 0000000..489fc81
+index 0000000..80a30fe
 --- /dev/null
 +++ b/src/ios/default_mount/usr/local/bin/minis-device
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,186 @@
 +#!/usr/bin/python3 -IB
 +"""Minis 设备中心 R4。无参数时关闭，仅读用户明确指定的本机开发环境。"""
-+import argparse, json, re, shlex, subprocess, sys
++import argparse, json, os, re, shlex, stat, subprocess, sys
 +from pathlib import Path
 +
 +import runpy as _feature_loader
 +_feature_on = _feature_loader.run_path(str(Path(__file__).resolve().with_name('minis-features')))['enabled']
 +
-+KEY = '/root/.ssh/minis_device'
-+HOSTS = '/root/.ssh/known_hosts'
-+SSH = ['/usr/bin/ssh','-F','/dev/null','-4','-n','-T','-x','-a','-p','2222','-i',KEY]
-+for opt in ('BatchMode=yes','StrictHostKeyChecking=yes','UpdateHostKeys=no','VerifyHostKeyDNS=no',
-+            'UserKnownHostsFile='+HOSTS,'GlobalKnownHostsFile=/dev/null','IdentityAgent=none','IdentitiesOnly=yes',
-+            'PreferredAuthentications=publickey','PasswordAuthentication=no','KbdInteractiveAuthentication=no',
-+            'AddKeysToAgent=no','ClearAllForwardings=yes','PermitLocalCommand=no','ProxyCommand=none',
-+            'ControlMaster=no','ControlPath=none','ConnectTimeout=5','ConnectionAttempts=1','LogLevel=ERROR'):
-+    SSH += ['-o', opt]
-+SSH.append('mobile@127.0.0.1')
++DEFAULT_KEY='/root/.ssh/minis_device'
++DEFAULT_HOSTS='/root/.ssh/known_hosts'
++
++def _safe_ssh_file(value,private):
++    p=Path(value)
++    require(p.is_absolute() and '..' not in p.parts and p.resolve(strict=True)==p)
++    s=p.stat();d=p.parent.stat();mode=stat.S_IMODE(s.st_mode)
++    require(stat.S_ISREG(s.st_mode) and s.st_uid==os.geteuid())
++    require(mode==0o600 if private else not mode&0o022)
++    require(stat.S_ISDIR(d.st_mode) and d.st_uid==os.geteuid() and not stat.S_IMODE(d.st_mode)&0o077)
++    return str(p)
++
++def _ssh_materials(env=None):
++    e=os.environ if env is None else env
++    key=e.get('MINIS_DEVICE_IDENTITY_FILE');hosts=e.get('MINIS_DEVICE_KNOWN_HOSTS')
++    user=e.get('MINIS_DEVICE_SSH_USER','mobile')
++    if key is None and hosts is None:
++        require(user=='mobile');return DEFAULT_KEY,DEFAULT_HOSTS,user
++    require(key is not None and hosts is not None and re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}',user))
++    return _safe_ssh_file(key,True),_safe_ssh_file(hosts,False),user
++def _ssh_command(env=None):
++    key,hosts,user=_ssh_materials(env)
++    cmd=['/usr/bin/ssh','-F','/dev/null','-4','-n','-T','-x','-a','-p','2222','-i',key]
++    options=('BatchMode=yes','StrictHostKeyChecking=yes','UpdateHostKeys=no','VerifyHostKeyDNS=no',
++             'UserKnownHostsFile='+hosts,'GlobalKnownHostsFile=/dev/null','IdentityAgent=none','IdentitiesOnly=yes',
++             'PreferredAuthentications=publickey','PasswordAuthentication=no','KbdInteractiveAuthentication=no',
++             'AddKeysToAgent=no','ClearAllForwardings=yes','PermitLocalCommand=no','ProxyCommand=none',
++             'ControlMaster=no','ControlPath=none','ConnectTimeout=5','ConnectionAttempts=1','LogLevel=ERROR')
++    for opt in options:cmd+=['-o',opt]
++    return cmd+[user+'@127.0.0.1']
 +PKG = r'[a-z0-9][a-z0-9.+-]{1,95}'
 +FILE = r'/(?:usr/(?:bin|lib|libexec|include|share)|bin|sbin|Library/(?:PreferenceBundles|MobileSubstrate/DynamicLibraries))/(?:[a-zA-Z0-9_+@-][a-zA-Z0-9._+@-]*/)*[a-zA-Z0-9_+@-][a-zA-Z0-9._+@-]*'
 +VER = r'[0-9]{1,5}(?:\.[0-9]{1,5}){1,3}'
@@ -456,14 +476,18 @@ index 0000000..489fc81
 +
 +def read(path):
 +    p=Path(path).resolve()
-+    require(p.suffix=='.json' and p.is_file() and Path(KEY).parent not in p.parents)
++    blocked={Path(DEFAULT_KEY).parent.resolve()}
++    for name in ('MINIS_DEVICE_IDENTITY_FILE','MINIS_DEVICE_KNOWN_HOSTS'):
++        value=os.environ.get(name)
++        if value:blocked.add(Path(value).expanduser().resolve().parent)
++    require(p.suffix=='.json' and p.is_file() and not any(root==p or root in p.parents for root in blocked))
 +    with p.open('rb') as src:return validate(src.read(16385))
 +
 +def collect(pkg,file):
 +    require(_feature_on('device'))
 +    selectors(pkg,file)
 +    cmd=shlex.join(['/usr/bin/python3','-I','-B','-S','-c',PROBE,pkg,file])
-+    proc=subprocess.run(SSH+[cmd],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
++    proc=subprocess.run(_ssh_command()+[cmd],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
 +        shell=False,timeout=35,env={'PATH':'/usr/bin:/bin','LC_ALL':'C','SSH_ASKPASS_REQUIRE':'never'})
 +    if proc.returncode:raise OSError()
 +    d=validate(proc.stdout)
@@ -1176,10 +1200,10 @@ index 0000000..a5e8d4f
 +    raise SystemExit(dispatch(parser().parse_args()))
 diff --git a/src/ios/default_mount/usr/local/bin/minis-engineering-mcp b/src/ios/default_mount/usr/local/bin/minis-engineering-mcp
 new file mode 100755
-index 0000000..ff3442e
+index 0000000..9dc645b
 --- /dev/null
 +++ b/src/ios/default_mount/usr/local/bin/minis-engineering-mcp
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,98 @@
 +#!/usr/bin/python3 -IB
 +"""Minis R7.2 local read-only MCP. Bind paths once when starting, never via model arguments."""
 +import os,sys,subprocess,json,hashlib,shutil,argparse,stat,re,zipfile
@@ -1229,10 +1253,19 @@ index 0000000..ff3442e
 +  d=ask('minis-project','timeline',PROJECT[0],'--limit','8');return {'events':[{k:e[k] for k in ('id','stage','status','rc','category','tests','commands_run')} for e in d['events']]}
 + if name=='project_integrity':return ask('minis-project','verify',PROJECT[0])
 + require(name=='project_plan');d=ask('minis-project','plan',PROJECT[0]);return {k:d[k] for k in ('blocked','needs_review','failures','reusable','cache_enabled','steps','commands_run')}|{'diff':{k:d['diff'][k] for k in ('added','modified','removed')}}
++def request_id(q):
++ value=q.get('id') if type(q)==dict else None
++ return value if type(value)==int or type(value)==str and len(value)<=128 else None
++def rpc_error(ident,code,message):
++ return {'jsonrpc':'2.0','id':ident,'error':{'code':code,'message':message}}
 +def reply(q):
-+ require(type(q)==dict and q.get('jsonrpc')=='2.0');method=q['method'];params=q.get('params',{});require(type(params)==dict)
++ ident=request_id(q)
++ if type(q)!=dict or q.get('jsonrpc')!='2.0' or type(q.get('method'))!=str:
++  return rpc_error(ident,-32600,'Invalid request')
 + if 'id' not in q:return
-+ ident=q['id'];require(type(ident)==int or type(ident)==str and len(ident)<=128)
++ if ident is None:return rpc_error(None,-32600,'Invalid request')
++ method=q['method'];params=q.get('params',{})
++ if type(params)!=dict:return rpc_error(ident,-32602,'Invalid params')
 + out={'jsonrpc':'2.0','id':ident}
 + if method=='initialize':
 +  ver=params.get('protocolVersion');ver=ver if ver in ('2024-11-05','2025-03-26','2025-06-18','2025-11-25') else '2025-06-18'
@@ -1240,7 +1273,9 @@ index 0000000..ff3442e
 + elif method=='ping':res={}
 + elif method=='tools/list':res={'tools':[{'name':k,'description':v,'inputSchema':{'type':'object','properties':{},'additionalProperties':False},'annotations':{'readOnlyHint':True}} for k,v in TOOLS.items() if _feature_on('mcp') and (k=='development_health' or _feature_on('migration' if k=='migration_check' else 'diagnostics'))]}
 + elif method=='tools/call':
-+  name=params.get('name');require(name in TOOLS and set(params)<= {'name','arguments','_meta'} and params.get('arguments',{})=={})
++  name=params.get('name')
++  if type(name)!=str or name not in TOOLS or not set(params)<= {'name','arguments','_meta'} or params.get('arguments',{})!={}:
++   return rpc_error(ident,-32602,'Invalid params')
 +  try:val=read_tool(name);bad=False
 +  except Exception:val={'status':'unavailable_check_scope_or_input'};bad=True
 +  res={'isError':bad,'content':[{'type':'text','text':json.dumps(val,ensure_ascii=False)}]}
@@ -1258,8 +1293,13 @@ index 0000000..ff3442e
 + while True:
 +  raw=sys.stdin.buffer.readline(65537)
 +  if not raw:break
-+  try:require(len(raw)<=65536);out=reply(parse(raw))
-+  except Exception:out={'jsonrpc':'2.0','id':None,'error':{'code':-32600,'message':'Invalid request'}}
++  if len(raw)>65536:out=rpc_error(None,-32600,'Invalid request')
++  else:
++   try:q=parse(raw)
++   except (ValueError,UnicodeError,RecursionError):out=rpc_error(None,-32700,'Parse error')
++   else:
++    try:out=reply(q)
++    except Exception:out=None if type(q)==dict and 'id' not in q and q.get('jsonrpc')=='2.0' and type(q.get('method'))==str else rpc_error(request_id(q),-32603,'Internal error')
 +  if out is not None:print(json.dumps(out,ensure_ascii=False),flush=True)
 +  if len(raw)>65536:break
 diff --git a/src/ios/default_mount/usr/local/bin/minis-features b/src/ios/default_mount/usr/local/bin/minis-features
