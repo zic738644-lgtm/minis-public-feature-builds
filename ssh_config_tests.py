@@ -26,7 +26,7 @@ assert (key, hosts, user) == ('/root/.ssh/minis_device', '/root/.ssh/known_hosts
 print('PASS legacy default remains unchanged')
 
 with tempfile.TemporaryDirectory(prefix='minis-ssh-config-') as td:
-    root = Path(td)
+    root = Path(td).resolve()
     root.chmod(0o700)
     keyp = root / 'identity'
     hostp = root / 'known_hosts'

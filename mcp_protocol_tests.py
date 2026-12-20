@@ -8,7 +8,7 @@ UP=HERE/'upstream'
 if not UP.exists():UP=HERE.parent/'public-build-validation'/'upstream'
 SERVER=(UP/'src/ios/default_mount/usr/local/bin/minis-engineering-mcp').resolve()
 with tempfile.TemporaryDirectory(prefix='minis-mcp-protocol-') as td:
-    project=Path(td); (project/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.16)\nproject(protocol NONE)\n')
+    project=Path(td).resolve(); (project/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.16)\nproject(protocol NONE)\n')
     payload='\n'.join([
       json.dumps({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-06-18'}}),
       json.dumps({'jsonrpc':'2.0','id':2,'method':'tools/list','params':{}}),
