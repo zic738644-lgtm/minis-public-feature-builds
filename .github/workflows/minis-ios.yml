@@ -2,7 +2,7 @@ name: Minis current-chat share repair unsigned build
 
 on:
   push:
-    branches: [minis-share-current-r7-20261220]
+    branches: [minis-share-current-r8-20261220]
 
 permissions:
   contents: read
@@ -66,6 +66,8 @@ jobs:
             upstream/src/ios/Shared/SharedContainerStore.swift \
             share-tests.swift -o "$RUNNER_TEMP/share-store-tests"
           "$RUNNER_TEMP/share-store-tests"
+          R73_ARCHIVE_TARGETS="$GITHUB_WORKSPACE/scripts/r73-aot-targets.json" \
+            python3 -I -B -m unittest discover -s "$GITHUB_WORKSPACE" -p 'test_archive_member_gate.py' -v
 
       - name: Prepare public iOS native dependency toolchain
         working-directory: upstream
@@ -110,9 +112,30 @@ jobs:
           echo "build_ish started: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
           bash deps/build_ish.sh
           test -s deps/libs/libish_aot.a
-          xcrun ar -t deps/libs/libish_aot.a > "$RUNNER_TEMP/aot-archive-members.txt"
-          test "$(wc -l < "$RUNNER_TEMP/aot-archive-members.txt" | tr -d ' ')" -eq 25
-          echo "build_ish and non-empty AOT archive finished: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          evidence="$GITHUB_WORKSPACE/r73-aot-evidence"
+          test -d "$evidence"
+          listing="$RUNNER_TEMP/aot-archive-members.txt"
+          ar_stderr="$RUNNER_TEMP/aot-archive-ar-stderr.txt"
+          if xcrun ar -t deps/libs/libish_aot.a > "$listing" 2> "$ar_stderr"; then
+            ar_status=0
+          else
+            ar_status=$?
+          fi
+          printf '%s\n' "$ar_status" > "$evidence/aot-archive-ar-exit.txt"
+          cp "$listing" "$evidence/aot-archive-members.txt"
+          cp "$ar_stderr" "$evidence/aot-archive-ar-stderr.txt"
+          gate_report="$RUNNER_TEMP/aot-archive-member-gate.json"
+          if python3 -I -B "$GITHUB_WORKSPACE/archive_member_gate.py" \
+            --targets "$GITHUB_WORKSPACE/scripts/r73-aot-targets.json" \
+            --listing "$listing" --ar-exit-code "$ar_status" > "$gate_report"; then
+            gate_status=0
+          else
+            gate_status=$?
+          fi
+          cp "$gate_report" "$evidence/aot-archive-member-gate.json"
+          cat "$gate_report"
+          test "$gate_status" -eq 0
+          echo "build_ish and exact archive-member gate finished: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
       - name: Prove recorded ABI against the actual iOS compilation
         run: |
@@ -173,7 +196,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: minis-share-current-r7-unsigned
+          name: minis-share-current-r8-unsigned
           path: |
             ${{ runner.temp }}/Minis-unsigned.zip
             ${{ runner.temp }}/share-apple-receipt.json
