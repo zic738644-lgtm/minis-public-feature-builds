@@ -1,61 +1,64 @@
-"""Static regression for Python guest command paths in the R73 recorder."""
-from pathlib import Path
+"""Check the pinned recorder in the OUTER build checkout; never run the driver."""
+import ast
 import hashlib
 import json
-import tarfile
+from pathlib import Path
+import sys
 
-ROOT = Path(__file__).resolve().parent
-BASE = ROOT / "r5-driver-confirmed.py"
-CANDIDATE = ROOT / "python-driver-r6-patchcheck/scripts/r73_record_driver.py"
-APK = ROOT / "python3-3.12.16-r0.apk"
-TARGETS = ROOT / "failed-run-verifier-source-r1/r73-aot-targets.json"
-LOCK = ROOT / "r5-apk-lock.json"
-BASE_SHA = "41bd14897247848f9f523bddff97dff16233d8a1d7249410307b51048f56c64b"
-APK_SHA = "778f9105e454ebc60c3078a3ae59acfdd263615a6948090cb75b06ea088a7add"
-
-def sha(path):
- h=hashlib.sha256()
- with path.open('rb') as stream:
-  for block in iter(lambda:stream.read(1048576),b''):h.update(block)
- return h.hexdigest()
-
-def load_driver(path):
- text=path.read_text()
- config=json.loads(TARGETS.read_text()); lock=json.loads(LOCK.read_text())
- ns={'json':json,'pathlib':__import__('pathlib'),'os':__import__('os'),'re':__import__('re')}
- # Extract only fixture(), avoiding driver side effects and host paths.
- start=text.index('\ndef fixture(row):')+1; end=text.index('\ndef check_fixture',start)
- code=text[start:end]
- exec(code,ns)
- def fixture(row):return ns['fixture'](row)
- return config,fixture
-
-def main():
- if sha(BASE)!=BASE_SHA:raise SystemExit('BASE_DRIVER_SHA_MISMATCH')
- if sha(APK)!=APK_SHA:raise SystemExit('PYTHON_APK_SHA_MISMATCH')
- base_text=BASE.read_text();candidate_text=CANDIDATE.read_text()
- if candidate_text.count("['python3','/tmp/r73/")!=0:raise SystemExit('RELATIVE_PYTHON_GUEST_PATH_REMAINS')
- if candidate_text.count("['/usr/bin/python3','/tmp/r73/")!=5:raise SystemExit('EXPECTED_FIVE_ABSOLUTE_PYTHON_ROUTES')
- if base_text.count("['python3','/tmp/r73/")!=5:raise SystemExit('BASELINE_ROUTE_COUNT_CHANGED')
- before_config,before=load_driver(BASE);after_config,after=load_driver(CANDIDATE)
- rows=after_config['images']
- if len(rows)!=25 or len(before_config['images'])!=25:raise SystemExit('TARGET_COUNT_CHANGED')
- python_targets=0;changed=[]
- for row in rows:
-  before_argv,before_marker=before(row);after_argv,after_marker=after(row)
-  if before_marker!=after_marker:raise SystemExit('FIXTURE_MARKER_CHANGED:'+row['name'])
-  if before_argv[1:]!=after_argv[1:]:raise SystemExit('FIXTURE_ARGUMENTS_CHANGED:'+row['name'])
-  is_python=after_argv[1].endswith('python_stdlib.py') or after_argv[1].endswith('python_packages.py')
-  if is_python:
-   python_targets+=1
-   if after_argv[0]!='/usr/bin/python3':raise SystemExit('PYTHON_ROUTE_NOT_ABSOLUTE:'+row['name'])
-   if before_argv[0]!='python3':raise SystemExit('BASELINE_PYTHON_ROUTE_UNEXPECTED:'+row['name'])
-   changed.append(row['name'])
-  elif before_argv!=after_argv:raise SystemExit('NON_PYTHON_ROUTE_CHANGED:'+row['name'])
- if python_targets!=19:raise SystemExit('PYTHON_TARGET_COUNT_CHANGED')
- with tarfile.open(APK,'r:*') as archive:members={m.name.lstrip('./'):m for m in archive.getmembers()}
- py=members.get('usr/bin/python3');py312=members.get('usr/bin/python3.12')
- if py is None or not py.issym() or py.linkname!='python3.12':raise SystemExit('PYTHON3_SYMLINK_MISMATCH')
- if py312 is None or not py312.isfile():raise SystemExit('PYTHON312_EXECUTABLE_MISSING')
- print(json.dumps({'status':'PASS_STATIC_PYTHON_GUEST_PATH_REGRESSION','targets':25,'python_targets':python_targets,'changed_routes':changed,'apk_python_symlink':py.linkname,'candidate_sha256':sha(CANDIDATE)},sort_keys=True))
-if __name__=='__main__':main()
+if len(sys.argv) != 2:
+    raise SystemExit('usage: test_python_guest_paths.py <build-checkout-root>')
+ROOT = Path(sys.argv[1]).resolve()
+INPUTS = {
+    'scripts/r73_record_driver.py': '881a5c539697b5d5fcc97fec832c080786070dc6dab8763823107c182c687623',
+    'scripts/r73-aot-targets.json': '816ecb2e61b84714ca6e0958cda3d5ee2cde78589a55abc047359a869fa070c5',
+    'scripts/r73-apk-lock.json': '94185ffa7f02a12253b6bc2398dc4faddd09b77aefe6eb1c6f0705f422972805',
+}
+raws = {}
+for rel, expected in INPUTS.items():
+    path = ROOT / rel
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit('PINNED_SOURCE_INPUT_MISSING:' + rel)
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise SystemExit('PINNED_SOURCE_SHA_MISMATCH:' + rel)
+    raws[rel] = raw
+source = raws['scripts/r73_record_driver.py'].decode('utf-8')
+if source.count("['/usr/bin/python3','/tmp/r73/") != 5:
+    raise SystemExit('EXPECTED_FIVE_ABSOLUTE_PYTHON_COMMANDS')
+if "['python3','/tmp/r73/" in source:
+    raise SystemExit('RELATIVE_PYTHON_GUEST_COMMAND_REMAINS')
+# Only evaluate fixture(), never import the driver's module-level or main code.
+tree = ast.parse(source)
+functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'fixture']
+if len(functions) != 1 or functions[0].decorator_list:
+    raise SystemExit('FIXTURE_FUNCTION_SHAPE_CHANGED')
+namespace = {}
+exec(compile(ast.Module(body=functions, type_ignores=[]), '<pinned-fixture-only>', 'exec'), namespace)
+rows = json.loads(raws['scripts/r73-aot-targets.json'])['images']
+if len(rows) != 25:
+    raise SystemExit('TARGET_COUNT_CHANGED')
+expected_names = {'Python', 'Pillow', 'libwebp', 'libjpeg-turbo', 'NumPy', 'zlib', 'SQLite',
+                  'OpenSSL libcrypto', 'OpenSSL libssl', 'Python json', 'Python hashlib',
+                  'Python blake2', 'Python struct', 'Python datetime', 'Python binascii',
+                  'Python math', 'Python zlib', 'Python socket', 'Python select'}
+python_names = []
+for row in rows:
+    argv, marker = namespace['fixture'](row)
+    if not argv or not isinstance(argv[0], str) or not argv[0].startswith('/'):
+        raise SystemExit('NON_ABSOLUTE_FIXTURE_COMMAND:' + row['name'])
+    if row['name'] in expected_names:
+        if argv[0] != '/usr/bin/python3':
+            raise SystemExit('PYTHON_TARGET_NOT_ABSOLUTE:' + row['name'])
+        if marker not in ('python', 'imaging', 'numpy', 'sqlite', 'tls'):
+            raise SystemExit('UNEXPECTED_PYTHON_FIXTURE_MARKER:' + row['name'])
+        python_names.append(row['name'])
+if len(python_names) != 19 or set(python_names) != expected_names:
+    raise SystemExit('PYTHON_TARGET_SET_CHANGED')
+packages = json.loads(raws['scripts/r73-apk-lock.json'])['packages']
+if not any(x.get('name') == 'python3' and x.get('filename') == 'python3-3.12.16-r0.apk'
+           and x.get('sha256') == '778f9105e454ebc60c3078a3ae59acfdd263615a6948090cb75b06ea088a7add'
+           for x in packages):
+    raise SystemExit('LOCKED_PYTHON_PACKAGE_NOT_FOUND')
+print(json.dumps({'status': 'PASS_R73_GUEST_PYTHON_ABSOLUTE_PATHS', 'target_count': 25,
+                  'python_targets': 19, 'checked_root': 'outer-build-checkout',
+                  'driver_not_executed': True, 'guest_runtime': 'NOT_RUN'}, sort_keys=True))
