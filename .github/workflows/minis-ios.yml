@@ -2,7 +2,7 @@ name: Minis current-chat share repair unsigned build
 
 on:
   push:
-    branches: [minis-share-current-r4-20261220]
+    branches: [minis-share-current-r5-20261220]
 
 permissions:
   contents: read
@@ -44,6 +44,10 @@ jobs:
           test "$(uname -m)" = arm64
           printf 'Runner architecture: '; uname -m
           sudo xcode-select --switch /Applications/Xcode_27.1.app/Contents/Developer
+          xcrun --sdk macosx clang -std=c11 -Wall -Wextra -Werror -O2 \
+            "$GITHUB_WORKSPACE/share-recorder-host-uname-test.c" \
+            -o "$RUNNER_TEMP/share-recorder-host-uname-test"
+          "$RUNNER_TEMP/share-recorder-host-uname-test"
           xcodebuild -version
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           printf 'Selected iOS SDK: %s\n' "$sdk"
@@ -68,6 +72,10 @@ jobs:
           df -h
           git submodule update --init --recursive -- deps/ish
           test "$(git -C deps/ish rev-parse HEAD)" = 8a61cd5d3a6e226d6a56cfd556123b8658225f69
+          git -C deps/ish apply --check "$GITHUB_WORKSPACE/share-recorder-host-uname.patch"
+          git -C deps/ish apply "$GITHUB_WORKSPACE/share-recorder-host-uname.patch"
+          test "$(git -C deps/ish diff --name-only)" = 'kernel/uname.c'
+          python3 -c 'from pathlib import Path; assert "snprintf(uts->hostname, sizeof(uts->hostname)" in Path("deps/ish/kernel/uname.c").read_text()'
           test -f deps/ish/asbestos/guest-arm64/gadgets-aarch64/entry.S
           cp src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
           brew install ninja llvm lld libarchive pkgconf meson go
@@ -162,7 +170,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: minis-share-current-r4-unsigned
+          name: minis-share-current-r5-unsigned
           path: |
             ${{ runner.temp }}/Minis-unsigned.zip
             ${{ runner.temp }}/share-apple-receipt.json
