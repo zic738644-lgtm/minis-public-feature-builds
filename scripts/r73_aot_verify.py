@@ -18,7 +18,9 @@ import subprocess
 import sys
 
 PINNED_COMMIT = "8a61cd5d3a6e226d6a56cfd556123b8658225f69"
-PINNED_SHA256 = "be2c737e4ecdc9e1e1548af30a93a63296d88972c930bacad50e0430c6fea4e5"
+# Source identity after the exact R4 JIT patch applied by the pinned workflow.
+# ABI-vector extraction and real Apple object/layout checks remain unchanged.
+PINNED_SHA256 = "90cbcc4d8e7cff115ffeb01586e7e5261e395fdb749f38cf8ce80e3cacd7c8bd"
 MAX_HEADER = 128 * 1024
 MAX_JSON = 8 * 1024 * 1024
 MAX_TAIL = 300000

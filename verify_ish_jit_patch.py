@@ -7,7 +7,7 @@ import subprocess
 ROOT=Path.cwd()
 ISH=ROOT/'deps/ish'
 PATCH=ROOT.parent/'ios-jit-flush-candidate-r4.patch'
-EXPECTED_SHA='3c436b0d12c4f4d64b0d716aa2826cfd8d680e0bec3d60bd3d7d652fdec21860'
+EXPECTED_SHA='7f0511fbc5839c52d03000509fbf6a065bed643b4764fc13e24f6c1c0c668419'
 EXPECTED_COMMIT='8a61cd5d3a6e226d6a56cfd556123b8658225f69'
 EXPECTED_PATHS={
  'asbestos/asbestos.c','asbestos/asbestos.h',

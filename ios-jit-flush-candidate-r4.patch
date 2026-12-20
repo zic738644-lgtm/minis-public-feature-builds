@@ -1,5 +1,5 @@
 diff --git a/asbestos/asbestos.c b/asbestos/asbestos.c
-index 061fa99..3d828ad 100644
+index 061fa99d..3d828ad5 100644
 --- a/asbestos/asbestos.c
 +++ b/asbestos/asbestos.c
 @@ -384,0 +385,106 @@ static void fiber_resize_hash(struct asbestos *asbestos, size_t new_size);
@@ -136,18 +136,19 @@ index 061fa99..3d828ad 100644
 +    world_leave();
 +#endif
 diff --git a/asbestos/asbestos.h b/asbestos/asbestos.h
-index 0f0027b..68eb1c4 100644
+index 0f0027bc..c23715df 100644
 --- a/asbestos/asbestos.h
 +++ b/asbestos/asbestos.h
 @@ -6,0 +7 @@
 +#include "util/macopt.h"
-@@ -14,0 +16,4 @@ struct asbestos {
+@@ -52,0 +54,5 @@ struct asbestos {
 +#if ISH_JIT_REGION_FLUSH
-+    struct list all_link;   // tracked for a stop-the-world JIT region flush
-+    bool flush_registered;  // protected by all_asbestos_lock; only after first guest entry
++    // Keep the pre-existing prefix identical for macOS recording and iOS AOT.
++    struct list all_link;   // protected by all_asbestos_lock
++    bool flush_registered; // lazy registration, after counted guest entry
 +#endif
 diff --git a/asbestos/guest-arm64/jit.c b/asbestos/guest-arm64/jit.c
-index 7f5d672..064efef 100644
+index 7f5d672a..064efef7 100644
 --- a/asbestos/guest-arm64/jit.c
 +++ b/asbestos/guest-arm64/jit.c
 @@ -89,0 +90,4 @@ static _Atomic bool region_full;   // an allocation failed: what came after runs
@@ -218,7 +219,7 @@ index 7f5d672..064efef 100644
 +        region_start = atomic_load_explicit(&region_used, memory_order_acquire);
 +#endif
 diff --git a/asbestos/guest-arm64/jit.h b/asbestos/guest-arm64/jit.h
-index cc9d46a..dc2ba71 100644
+index cc9d46ac..dc2ba71c 100644
 --- a/asbestos/guest-arm64/jit.h
 +++ b/asbestos/guest-arm64/jit.h
 @@ -36 +35,0 @@
@@ -235,7 +236,7 @@ index cc9d46a..dc2ba71 100644
 +#endif
 diff --git a/util/macopt.h b/util/macopt.h
 new file mode 100644
-index 0000000..f907c87
+index 00000000..f907c878
 --- /dev/null
 +++ b/util/macopt.h
 @@ -0,0 +1,11 @@

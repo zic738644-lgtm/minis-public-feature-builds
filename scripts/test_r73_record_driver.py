@@ -88,4 +88,33 @@ class DriverTests(unittest.TestCase):
    p=subprocess.run(args,capture_output=True,text=True,timeout=30);self.assertEqual(p.returncode,0,p.stderr+p.stdout)
    (a/d.CONFIG['images'][0]['filename']).write_text('changed')
    p=subprocess.run(args,capture_output=True,text=True,timeout=30);self.assertEqual(p.returncode,2)
+ def test_uname_patch_receipt_and_repeat_refusal(self):
+  from unittest.mock import patch
+  before=b'void fixture(void) {\n    strcpy(uts->hostname, hostname);\n}\n'
+  after=before.replace(b'strcpy(uts->hostname, hostname);',b'snprintf(uts->hostname, sizeof(uts->hostname), "%s", hostname);')
+  # Synthetic hashes test the guard mechanics; separate exact-source C tests use production pins.
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td);source=root/'ish';(source/'kernel').mkdir(parents=True);evidence=root/'evidence';evidence.mkdir()
+   p=source/'kernel/uname.c';p.write_bytes(before)
+   with patch.object(d,'ISH_SOURCE',source),patch.object(d,'EVIDENCE',evidence),patch.object(d,'UNAME_BEFORE',hashlib.sha256(before).hexdigest()),patch.object(d,'UNAME_AFTER',hashlib.sha256(after).hexdigest()):
+    receipt=d.patch_uname_source();self.assertEqual(p.read_bytes(),after)
+    self.assertEqual(json.loads((evidence/'uname-source-fix.json').read_text()),receipt)
+    with self.assertRaisesRegex(RuntimeError,'uname source hash mismatch'):d.patch_uname_source()
+    self.assertEqual(p.read_bytes(),after)
+ def test_uname_source_drift_rejected_before_write(self):
+  from unittest.mock import patch
+  with tempfile.TemporaryDirectory() as td:
+   root=pathlib.Path(td);source=root/'ish';(source/'kernel').mkdir(parents=True);p=source/'kernel/uname.c';p.write_bytes(b'drift')
+   with patch.object(d,'ISH_SOURCE',source),patch.object(d,'EVIDENCE',root):
+    with self.assertRaisesRegex(RuntimeError,'uname source hash mismatch'):d.patch_uname_source()
+   self.assertEqual(p.read_bytes(),b'drift');self.assertFalse((root/'uname-source-fix.json').exists())
+ def test_uname_patch_before_compile_or_guest(self):
+  tree=ast.parse((S/'r73_record_driver.py').read_text());prepare=next(x for x in tree.body if isinstance(x,ast.FunctionDef) and x.name=='prepare')
+  calls=[x for x in prepare.body if isinstance(x,ast.Expr) and isinstance(x.value,ast.Call)]
+  patch_pos=next(i for i,x in enumerate(calls) if isinstance(x.value.func,ast.Name) and x.value.func.id=='patch_uname_source')
+  run_pos=next(i for i,x in enumerate(calls) if isinstance(x.value.func,ast.Name) and x.value.func.id=='run')
+  self.assertLess(patch_pos,run_pos)
+  regression=calls[run_pos].value
+  self.assertEqual(regression.args[1].value,'uname-bounds-regression')
+  self.assertIn('test_r73_uname_bounds.py',ast.unparse(regression))
 if __name__=='__main__':unittest.main(verbosity=2)

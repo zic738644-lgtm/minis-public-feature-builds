@@ -99,12 +99,34 @@ def check_fixture(log,marker):
  require(not re.search(r'Traceback|AssertionError|R73 fixture check failed|Segmentation fault|Address already in use|Permission denied|command not found',text),'fixture failure output')
 
 
+UNAME_BEFORE='775895304b53a71b3898cabe0482c24d4cc3bc732b350551e2b0469284b211ea'
+UNAME_AFTER='e7192f06ba8dd63d1c0342f2c174040dd86ebcc04784b1867cfbb0aa18f10390'
+
+def patch_uname_source():
+ # Exact public-source fix; reject drift or duplicate application before any build.
+ p=ISH_SOURCE/'kernel/uname.c'
+ require(p.is_file() and not p.is_symlink(),'uname source is not a regular file')
+ before=p.read_bytes()
+ require(hashlib.sha256(before).hexdigest()==UNAME_BEFORE,'uname source hash mismatch')
+ old=b'    strcpy(uts->hostname, hostname);\n'
+ new=b'    snprintf(uts->hostname, sizeof(uts->hostname), "%s", hostname);\n'
+ require(before.count(old)==1,'uname copy anchor not unique')
+ after=before.replace(old,new,1)
+ require(hashlib.sha256(after).hexdigest()==UNAME_AFTER,'uname patched hash mismatch')
+ p.write_bytes(after)
+ require(sha(p)==UNAME_AFTER,'uname patched readback mismatch')
+ receipt={'path':'kernel/uname.c','before_sha256':UNAME_BEFORE,'after_sha256':UNAME_AFTER,'replacements':1}
+ (EVIDENCE/'uname-source-fix.json').write_text(json.dumps(receipt,indent=2)+'\n')
+ return receipt
+
 def prepare():
  require(sys.platform=='darwin' and os.uname().machine=='arm64','recording requires native Apple ARM64 runner')
  require(not WORK.exists() and not EVIDENCE.exists(),'unique recording attempt already exists')
  WORK.mkdir();EVIDENCE.mkdir()
  require(subprocess.check_output(['git','-C',str(ISH_SOURCE),'rev-parse','HEAD'],text=True).strip()==CONFIG['ish_commit'],'iSH commit mismatch')
  require(subprocess.check_output(['git','-C',str(UP),'rev-parse','HEAD'],text=True).strip()==CONFIG['upstream_commit'],'upstream commit mismatch')
+ patch_uname_source()
+ run([sys.executable,SCRIPTS/'test_r73_uname_bounds.py','--source',ISH_SOURCE/'kernel/uname.c','--header',ISH_SOURCE/'kernel/calls.h'],'uname-bounds-regression',180)
  run(['meson','setup',REC,ISH_SOURCE,'-Dguest_arch=arm64','-Dengine=asbestos','-Dkernel=ish','-Djit=true','-Djit_emit=true','-Db_ndebug=true','--buildtype=release'],'configure-recorder',180)
  run(['ninja','-C',REC,'ish','tools/fakefsify'],'build-recorder',1800)
  # A locally-built CLI recording tool may need standard macOS MAP_JIT entitlement. No iOS App is signed here.

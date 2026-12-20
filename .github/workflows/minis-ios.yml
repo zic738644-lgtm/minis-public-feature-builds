@@ -61,7 +61,7 @@ jobs:
           df -h
           git submodule update --init --recursive -- deps/ish
           test "$(git -C deps/ish rev-parse HEAD)" = 8a61cd5d3a6e226d6a56cfd556123b8658225f69
-          test "$(sha256sum "$GITHUB_WORKSPACE/ios-jit-flush-candidate-r4.patch" | cut -d' ' -f1)" = 3c436b0d12c4f4d64b0d716aa2826cfd8d680e0bec3d60bd3d7d652fdec21860
+          test "$(sha256sum "$GITHUB_WORKSPACE/ios-jit-flush-candidate-r4.patch" | cut -d' ' -f1)" = 7f0511fbc5839c52d03000509fbf6a065bed643b4764fc13e24f6c1c0c668419
           git -C deps/ish apply --unidiff-zero --check "$GITHUB_WORKSPACE/ios-jit-flush-candidate-r4.patch"
           git -C deps/ish apply --unidiff-zero "$GITHUB_WORKSPACE/ios-jit-flush-candidate-r4.patch"
           git -C deps/ish add -A
@@ -91,6 +91,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/jit_flush_validation/test-jit-flush-gate.py
+          python3 scripts/test_r73_asbestos_layout.py --ish-source "$MINIS_JIT_CANDIDATE_ROOT"
           python3 scripts/jit_flush_validation/test-jit-publish-cancel.py
           python3 scripts/jit_flush_validation/test-jit-world-barrier.py
           python3 scripts/jit_flush_validation/test-jit-region-reset.py
