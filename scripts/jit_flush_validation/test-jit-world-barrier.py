@@ -17,7 +17,6 @@ prefix=r'''#include <pthread.h>
 struct list { struct list *next,*prev; };
 #define LIST_INITIALIZER(n) {&(n),&(n)}
 static inline void list_add(struct list*h,struct list*n){n->next=h;n->prev=h->prev;h->prev->next=n;h->prev=n;}
-static inline void list_remove(struct list*n){n->prev->next=n->next;n->next->prev=n->prev;n->next=n->prev=n;}
 static inline bool list_null(const struct list*h){return h->next==h;}
 #define container_of(p,t,m) ((t*)((char*)(p)-offsetof(t,m)))
 #define list_for_each_entry(h,p,m) for((p)=container_of((h)->next,__typeof__(*(p)),m); &(p)->m!=(h); (p)=container_of((p)->m.next,__typeof__(*(p)),m))
@@ -33,6 +32,7 @@ static void jit_asbestos_free(struct asbestos*a){(void)a;atomic_fetch_add(&drop_
 #define unlock(m) pthread_mutex_unlock(m)
 '''
 post=r'''
+
 static _Atomic unsigned started,entered,cancel_started,cancel_entered;
 static void *worker(void *arg){struct asbestos *a=arg;atomic_fetch_add(&started,1);world_enter(a);atomic_fetch_add(&entered,1);world_leave();return NULL;}
 static void *cancel_worker(void *arg){struct asbestos *a=arg;pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS,NULL);atomic_store(&cancel_started,1);world_enter(a);atomic_store(&cancel_entered,1);world_leave();return NULL;}
