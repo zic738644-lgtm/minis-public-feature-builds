@@ -78,10 +78,6 @@ jobs:
           df -h
           git submodule update --init --recursive -- deps/ish
           test "$(git -C deps/ish rev-parse HEAD)" = 8a61cd5d3a6e226d6a56cfd556123b8658225f69
-          git -C deps/ish apply --check "$GITHUB_WORKSPACE/share-recorder-host-uname.patch"
-          git -C deps/ish apply "$GITHUB_WORKSPACE/share-recorder-host-uname.patch"
-          test "$(git -C deps/ish diff --name-only)" = 'kernel/uname.c'
-          python3 -c 'from pathlib import Path; assert "snprintf(uts->hostname, sizeof(uts->hostname)" in Path("deps/ish/kernel/uname.c").read_text()'
           test -f deps/ish/asbestos/guest-arm64/gadgets-aarch64/entry.S
           cp src/ios/Configs/ProviderCustomization.xcconfig.example src/ios/Configs/ProviderCustomization.xcconfig
           brew install ninja llvm lld libarchive pkgconf meson go
