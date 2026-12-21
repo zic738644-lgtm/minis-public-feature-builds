@@ -30,6 +30,28 @@ struct ShareStoreTests {
             "root without directory hint publishes and loads without ancestor loop")
         try SharedContainerStore.savePendingShare(share, id: a)
         try expect(try SharedContainerStore.pendingRecordIDs() == [a], "idempotent request")
+        let folderDraft = "__new__folder-fixture"
+        let folderRecordID = UUID()
+        try SharedContainerStore.savePendingShare(share, target: folderDraft, id: folderRecordID)
+        let folderRecord = try SharedContainerStore.loadRecord(folderRecordID)
+        let folderProgress = try SharedContainerStore.progress(folderRecord)
+        try expect(folderProgress?.matches(sessionId: nil, draftId: folderDraft) == true,
+            "folder-drop share is durably bound to its new draft before publish")
+        try expect(folderProgress?.terminal.isEmpty == true,
+            "folder-drop bound share remains pending for user-visible attachment injection")
+        try expect(try SharedContainerStore.pendingRecordIDs().contains(folderRecordID),
+            "folder-drop commit point exposes the bound record")
+        let emptyTargetID = UUID()
+        try reject("empty bound target is not published") {
+            try SharedContainerStore.savePendingShare(share, target: "", id: emptyTargetID)
+        }
+        try expect(!(try SharedContainerStore.pendingRecordIDs().contains(emptyTargetID)),
+            "invalid folder target leaves no visible record")
+        try reject("bound id collision cannot overwrite record") {
+            try SharedContainerStore.savePendingShare(share, target: "different-draft", id: folderRecordID)
+        }
+        try expect(try SharedContainerStore.progress(try SharedContainerStore.loadRecord(folderRecordID))?.target == folderDraft,
+            "bound folder target survives conflicting duplicate")
         let record = try SharedContainerStore.loadRecord(a)
         try expect(record.share == share, "payload roundtrip")
         _ = try SharedContainerStore.bind(record, target: "chat-A")

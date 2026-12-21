@@ -74,11 +74,11 @@
     },
     {
       "path": "src/ios/Shared/ShareCoordinator.swift",
-      "sha256": "5f02a325b3e2a1d7f696765e90481564fe69aeddf0b8af665467902f5d11e595"
+      "sha256": "fb2fbed1f16963ef09edb7154bc04ea1efe0e6430f9992e50f41f70a10dec36f"
     },
     {
       "path": "src/ios/Shared/SharedContainerStore.swift",
-      "sha256": "83038bd3c8b2a24fab8392f452defb8d76b58962576f1eb82e8a364bd520c115"
+      "sha256": "00b1dccf0d6c88c1f62d6c5b9092cbcebc79e60b980b9db169f0d12b95ffed90"
     },
     {
       "path": "src/ios/Views/Chat/AIChatView/AIChatView+ShareInjection.swift",
@@ -86,7 +86,7 @@
     },
     {
       "path": "src/ios/Views/Chat/AIChatView/AIChatView.swift",
-      "sha256": "04f20f904f0d0404c1693ae952a60dddac68011bcb3e966bf403ab0adae0f499"
+      "sha256": "ee456d9a88206e73154085a91970030c15c289486768bcc52f5489fda80a8a06"
     },
     {
       "path": "src/ios/Views/Chat/AIChatView/Floating/FloatingWindowChrome.swift",
@@ -103,6 +103,10 @@
     {
       "path": "src/ios/Views/ContentView/ContentView+PendingShare.swift",
       "sha256": "b5819bda6e1c0712fe9b4bb7d576888f3c344c9b4261e71a21ce9546e4f4bdcc"
+    },
+    {
+      "path": "src/ios/Views/ContentView/ContentView+SectionHeaders.swift",
+      "sha256": "a6eadc7386529910df3e42d68cd575d602f34f6d33fb5619869581e568242025"
     },
     {
       "path": "src/ios/Views/ContentView/ContentView.swift",

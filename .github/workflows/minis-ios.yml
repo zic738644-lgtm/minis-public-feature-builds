@@ -2,7 +2,7 @@ name: Minis current-chat share repair unsigned build
 
 on:
   push:
-    branches: [minis-share-current-r8-20261220]
+    branches: [minis-share-current-r9-20261221]
 
 permissions:
   contents: read
@@ -35,6 +35,8 @@ jobs:
           git -C upstream apply --check "$PWD/share-repair.patch"
           git -C upstream apply --index "$PWD/share-repair.patch"
           python3 share-identity.py upstream
+          git -C upstream apply --check "$PWD/share-compile-closure.patch"
+          git -C upstream apply "$PWD/share-compile-closure.patch"
           git -C upstream add -- src/ios
           python3 share-verify.py upstream
           git -C "$GITHUB_WORKSPACE" apply --check "$GITHUB_WORKSPACE/python-guest-absolute-path.patch"
@@ -196,7 +198,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: minis-share-current-r8-unsigned
+          name: minis-share-current-r9-unsigned
           path: |
             ${{ runner.temp }}/Minis-unsigned.zip
             ${{ runner.temp }}/share-apple-receipt.json
