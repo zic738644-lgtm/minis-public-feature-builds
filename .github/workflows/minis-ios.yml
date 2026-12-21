@@ -39,6 +39,11 @@ jobs:
           python3 share-identity.py upstream
           git -C upstream apply --check "$PWD/share-compile-closure.patch"
           git -C upstream apply "$PWD/share-compile-closure.patch"
+          R3_PATCH="$RUNNER_TEMP/share-provider-fix-r3-full.patch"
+          python3 -c 'import base64,pathlib,sys; pathlib.Path(sys.argv[2]).write_bytes(base64.b64decode(pathlib.Path(sys.argv[1]).read_bytes(), validate=True))' "$PWD/share-provider-fix-r3-full.patch.b64" "$R3_PATCH"
+          test "$(shasum -a 256 "$R3_PATCH" | cut -d' ' -f1)" = 7014c628c12f3fa76af366e6ee1e407908146816a46758827518b24ca0c7b254
+          git -C upstream apply --check "$R3_PATCH"
+          git -C upstream apply --index "$R3_PATCH"
           git -C upstream add -- src/ios
           python3 share-verify.py upstream
 

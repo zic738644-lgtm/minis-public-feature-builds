@@ -74,7 +74,7 @@
     },
     {
       "path": "src/ios/ShareExtension/ShareViewModel.swift",
-      "sha256": "0dce1fed7d8369db327ff660248ef2f22f885110833a2beab245b41f6314b3ec"
+      "sha256": "34b03dcc6a0193721f5b815a0f43368a51fe811d6b410dfd63867c5c34064aca"
     },
     {
       "path": "src/ios/Shared/ExternalFileImporter.swift",
