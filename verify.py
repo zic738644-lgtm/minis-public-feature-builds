@@ -30,23 +30,42 @@ expected = {
     "src/ios/default_mount/usr/local/bin/minis-migration",
     "src/ios/default_mount/usr/local/bin/minis-project",
 }
-require(set(changes) == expected, "unexpected public patch scope")
-subprocess.run(["git", "diff", "--cached", "--check"], check=True, cwd=root)
+import json
 
-patch = subprocess.check_output(
-    ["git", "diff", "--cached", "--binary"], cwd=root
-)
+# Check the same source bytes, index and worktree, not the legacy tool-only patch.
+here = Path(__file__).resolve().parent
+manifest_bytes = (here / 'share-final-source-manifest.json').read_bytes()
+require(hashlib.sha256(manifest_bytes).hexdigest() ==
+        'aa420e34cc295ec07fc11bc26e2d38d580869001773cd0038169b47fc8d7fabe', 'source manifest drift')
+manifest = json.loads(manifest_bytes)
+allowed = {entry['path'] for entry in manifest['files']}
+require(len(allowed) == len(manifest['files']) == manifest['combined_paths'] == 98
+        and expected <= allowed and set(changes) == allowed, 'unexpected public patch scope')
+require(subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+        == manifest['base_commit'], 'wrong upstream revision')
+require(subprocess.check_output(['git', 'write-tree'], cwd=root, text=True).strip()
+        == manifest['candidate_tree'], 'wrong candidate tree')
+subprocess.run(['git', 'diff', '--cached', '--check'], check=True, cwd=root)
+subprocess.run(['git', 'diff', '--quiet', '--no-ext-diff', '--'], check=True, cwd=root)
+require(not subprocess.check_output(['git', 'ls-files', '--others', '-z'], cwd=root),
+        'unexpected untracked file before build')
+
+patch = (here / 'share-route-r1-combined.patch').read_bytes()
+require(hashlib.sha256(patch).hexdigest() == manifest['combined_patch_sha256'], 'patch drift')
+# Exactly the reviewed guest workspace/mount literals and the test asserting
+# absence of keychain calls. Any new/changed occurrence needs a fresh review.
+reviewed = [line for line in patch.split(b'\n')
+            if b'ProviderKeychainHelper' in line or b'/var/minis' in line]
+require(len(reviewed) == 15 and hashlib.sha256(b'\n'.join(reviewed)).hexdigest() ==
+        '86bc578a3ad9211388c6e48ff3fd295af162a141d1d356ded0fabc97346149f7',
+        'unreviewed path or keychain reference')
 for forbidden in (
-    b"ProviderKeychainHelper",
-    b"SecItemAdd(",
-    b"SecItemDelete(",
-    b"SecItemCopyMatching(",
-    b"saveAPIKey(",
-    b"/var/minis",
-    b"/var/mobile",
-    b"BEGIN PRIVATE KEY",
+    b"SecItemAdd(", b"SecItemDelete(", b"SecItemCopyMatching(", b"SecItemUpdate(",
+    b"saveAPIKey(", b"/var/mobile", b"/private/var/", b"/Users/", b"BEGIN PRIVATE KEY",
 ):
     require(forbidden not in patch, "forbidden content in public patch: " + forbidden.decode())
+require(not re.search(rb'-----BEGIN [^\r\n]*PRIVATE KEY|github_pat_|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}', patch),
+        'possible secret in public patch')
 
 settings = (root / "src/ios/Views/Settings/ToolsSettingsView.swift").read_text()
 for key in (

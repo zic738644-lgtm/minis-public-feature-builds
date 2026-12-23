@@ -42,7 +42,7 @@ def main():
   if relative and info.get('NSExtension',{}).get('NSExtensionPointIdentifier')!='com.apple.share-services':raise SystemExit('SHARE_EXTENSION_POINT_MISSING')
   if not relative:
    schemes=[s for t in info.get('CFBundleURLTypes',[]) for s in t.get('CFBundleURLSchemes',[])]
-   if 'minis' not in schemes:raise SystemExit('ROUTER_SCHEME_NOT_IN_APP')
+   if not {'minis','minis-r73fulltest'}.issubset(schemes):raise SystemExit('ROUTER_SCHEME_NOT_IN_APP')
   manifests.append({'relative_bundle':relative or '.', 'bundle_id':ident,'version':info.get('CFBundleShortVersionString'),'build':info.get('CFBundleVersion'),'macho':meta})
  for name in ['MinisFileProvider.appex','AgentWidgetExtension.appex']:
   if not (app/'PlugIns'/name/'Info.plist').is_file():raise SystemExit('PREEXISTING_EMBEDDED_PRODUCT_MISSING')

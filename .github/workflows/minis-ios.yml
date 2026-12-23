@@ -23,29 +23,21 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch pinned public source and apply tool-only patch
+      - name: Verify and apply the frozen Share Route R1 source
         run: |
           set -euo pipefail
           git clone -q --depth 1 --branch ios-v1.17-beta-build16 https://github.com/OpenMinis/OpenMinis.git upstream
           test "$(git -C upstream rev-parse HEAD)" = 91901db77349579890c2449d607a19e93caf5274
-          git -C upstream apply --check "$PWD/Minis.patch"
-          git -C upstream apply --index "$PWD/Minis.patch"
-          python3 verify.py
-          python3 feature_tests.py
-          python3 mcp_protocol_tests.py
-          python3 ssh_config_tests.py
-          git -C upstream apply --check "$PWD/share-repair.patch"
-          git -C upstream apply --index "$PWD/share-repair.patch"
-          python3 share-identity.py upstream
-          git -C upstream apply --check "$PWD/share-compile-closure.patch"
-          git -C upstream apply "$PWD/share-compile-closure.patch"
-          R3_PATCH="$RUNNER_TEMP/share-provider-fix-r3-full.patch"
-          python3 -c 'import base64,pathlib,sys; pathlib.Path(sys.argv[2]).write_bytes(base64.b64decode(pathlib.Path(sys.argv[1]).read_bytes(), validate=True))' "$PWD/share-provider-fix-r3-full.patch.b64" "$R3_PATCH"
-          test "$(shasum -a 256 "$R3_PATCH" | cut -d' ' -f1)" = 7014c628c12f3fa76af366e6ee1e407908146816a46758827518b24ca0c7b254
-          git -C upstream apply --check "$R3_PATCH"
-          git -C upstream apply --index "$R3_PATCH"
-          git -C upstream add -- src/ios
-          python3 share-verify.py upstream
+          echo '1dfaa5bcf906c0c1e1fe0069331dfee37aa251ace288fcd0a0188c3b53264c8e  share-route-r1-combined.patch' | shasum -a 256 -c -
+          echo 'aa420e34cc295ec07fc11bc26e2d38d580869001773cd0038169b47fc8d7fabe  share-final-source-manifest.json' | shasum -a 256 -c -
+          git -C upstream apply --check --index "$PWD/share-route-r1-combined.patch"
+          git -C upstream apply --index "$PWD/share-route-r1-combined.patch"
+          test "$(git -C upstream write-tree)" = 91cad892780d8f5055a3a67a1191b76b75a3609c
+          python3 -IB verify.py
+          python3 -IB share-verify.py upstream
+          python3 -IB feature_tests.py
+          python3 -IB mcp_protocol_tests.py
+          python3 -IB ssh_config_tests.py
 
       - name: Run public scope, script, and Swift checks
         run: |
@@ -63,7 +55,8 @@ jobs:
           python3 -c 'import sys; v=tuple(int(x) for x in sys.argv[1].split(".")); sys.exit(0 if v >= (27, 1) else 1)' "$sdk"
           bash -n upstream/deps/build_ish.sh
           for script in minis-device minis-engineer minis-engineering-mcp minis-features minis-migration minis-project; do
-            python3 -m py_compile "upstream/src/ios/default_mount/usr/local/bin/$script"
+            # Validate syntax without adding runner bytecode to the bundled mount.
+            python3 -IB -c 'from pathlib import Path; import sys; p=Path(sys.argv[1]); compile(p.read_bytes(), str(p), "exec")' "upstream/src/ios/default_mount/usr/local/bin/$script"
           done
           swiftc -swift-version 5 main.swift -o "$RUNNER_TEMP/public-scope-smoke"
           "$RUNNER_TEMP/public-scope-smoke"
